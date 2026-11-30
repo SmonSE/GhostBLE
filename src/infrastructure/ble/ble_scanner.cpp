@@ -28,6 +28,7 @@
 #include "core/rssi/rssi_tracker.h"
 #include "core/findmy/findmy_payload_parser.h"
 #include "core/detection/known_device_msg.h"
+#include "core/findmy/findmy_tracker.h"
 
 #include "utils/string_utils.h"
 
@@ -53,6 +54,11 @@ NimBLEClient*  pClient = nullptr;
 //  atomic: heartTask runs on Core 1, read from Core 0.
 // ---------------------------------------------------------------------------
 static std::atomic<bool> heartTaskRunning{false};
+
+// ---------------------------------------------------------------------------
+//  Find My Tracker detection book — tracks sightings of Find My devices across scan cycles.
+// ---------------------------------------------------------------------------
+static ghostble::findmy::TrackBook findMyBook;
 
 // ---------------------------------------------------------------------------
 //  Service summary string — used for logging and speech bubble messages.
@@ -331,6 +337,34 @@ static bool parseDeviceInfo(
         return false;
     }
 
+    std::string fmKey;
+    bool fmOffline = false;
+    if (device->haveManufacturerData()) {
+        std::string mfgEarly = device->getManufacturerData();
+        bool offline = false;
+        if (detectAppleFindMy(mfgEarly, offline) && offline &&
+            ghostble::findmy::extractKey(mfgEarly, fmKey)) {
+            fmOffline = true;
+            const uint32_t now = millis();
+            rssiTracker.update(fmKey, ScanContext::rssi.load());
+            auto obs = findMyBook.observe(fmKey, now);
+
+            if (obs.known && findMyBook.alertAllowed(fmKey, now) &&
+                rssiTracker.isApproaching(fmKey)) {
+                findMyBook.markAlerted(fmKey, now);
+                String tag = "[#" + String(ScanContext::getOrAssignDeviceId(ScanContext::addrStr)) + "] ";
+                float dist = rssiTracker.estimateDistance(fmKey);
+                LOG(LOG_TARGET, tag + "Find My Tracker is APPROACHING, possible stalking pattern\n"
+                    + StringUtils::indentFromTag(tag) + " Address:  " + String(ScanContext::addrStr.c_str()) + "\n"
+                    + StringUtils::indentFromTag(tag) + " Distance: ~" + String(dist, 2) + " m");
+                SusLog::add("Find My Tracker (APPROACHING)", ScanContext::addrStr.c_str(),
+                            (int8_t)ScanContext::rssi.load());
+                AudioAlerts::playFindMyTrackerAlert();
+                nibblesSpeechShowCustom("Tracker?!");
+            }
+        }
+    }
+
     // --- Dedup: skip already-seen MAC addresses ---
     if (!registry.isNewDevice(ScanContext::addrStr)) {
         LOG(LOG_SCAN, String("Already seen: ") + address.c_str());
@@ -425,10 +459,9 @@ static bool parseDeviceInfo(
             if (isOfflineFinding) {
                 // Partial pubkey — stable identity across MAC rotation,
                 // used as the RssiTracker key for approach/trend detection.
-                String pubkeyKeyArduino = bytesToHexString(mfg.substr(4, 22));
-                std::string pubkeyKey(pubkeyKeyArduino.c_str());
+                const std::string pubkeyKey = fmOffline ? fmKey : std::string(ScanContext::addrStr.c_str());
+                if (!fmOffline) rssiTracker.update(pubkeyKey, ScanContext::rssi.load());
 
-                rssiTracker.update(pubkeyKey, ScanContext::rssi.load());
                 float distance = rssiTracker.estimateDistance(pubkeyKey);
 
                 String indent = StringUtils::indentFromTag(devTag);

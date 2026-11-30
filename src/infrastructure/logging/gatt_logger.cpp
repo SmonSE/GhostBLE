@@ -18,6 +18,8 @@ static SemaphoreHandle_t logMutex_ = nullptr;
 static std::atomic<bool> sessionActive_{false};
 static std::atomic<bool> stopRequested_{false};
 static TaskHandle_t      taskHandle_ = nullptr;
+static SemaphoreHandle_t consumerDone_ = nullptr;
+static std::atomic<bool> consumerRunning_{false};
 static std::string       targetMac_;
 static std::string       targetLabel_;
 static uint8_t           targetAddrType_ = BLE_ADDR_PUBLIC;
@@ -37,6 +39,7 @@ struct NotifyLogItem {
     uint8_t  data[247];   // max. ATT payload bei MTU 247
     size_t   len;
     bool     isNotify;
+    bool     quit;
 };
 
 static QueueHandle_t notifyQueue_ = nullptr;
@@ -187,6 +190,7 @@ static String decodeValue(const std::string& uuid, const std::string& v) {
 
 static void ensureLogInfra() {
     if (logMutex_ == nullptr) logMutex_ = xSemaphoreCreateMutex();
+    if (consumerDone_ == nullptr) consumerDone_ = xSemaphoreCreateBinary();
     if (lastValueMutex_ == nullptr) lastValueMutex_ = xSemaphoreCreateMutex();
     if (!SD.exists("/GhostBLE")) SD.mkdir("/GhostBLE");
 }
@@ -220,9 +224,8 @@ static void logConsumerTaskFn(void* param) {
     NotifyLogItem item;
 
     while (true) {
-        if (xQueueReceive(notifyQueue_, &item, portMAX_DELAY) != pdTRUE) {
-            continue;
-        }
+        if (xQueueReceive(notifyQueue_, &item, portMAX_DELAY) != pdTRUE) continue;
+        if (item.quit) break; 
 
         std::string uuid(item.uuid);
         std::string val((char*)item.data, item.len);
@@ -248,7 +251,43 @@ static void logConsumerTaskFn(void* param) {
 
         updateLastDisplayValue(uuid, std::string(decoded.c_str()));
     }
+    consumerRunning_.store(false);
+    xSemaphoreGive(consumerDone_);
+    vTaskDelete(nullptr);
 }
+
+static void startConsumer() {
+    if (notifyQueue_ == nullptr) notifyQueue_ = xQueueCreate(32, sizeof(NotifyLogItem));
+    else                         xQueueReset(notifyQueue_);        // Altlast eines abgebrochenen Stops
+    if (notifyQueue_ == nullptr) return;
+    if (consumerRunning_.load()) return;                           // läuft noch: weiterverwenden
+
+    xSemaphoreTake(consumerDone_, 0);                              // altes Signal verwerfen
+    consumerRunning_.store(true);
+    if (xTaskCreatePinnedToCore(logConsumerTaskFn, "GattLogConsumer", 6144,
+                                nullptr, 3, nullptr, 1) != pdPASS) {
+        consumerRunning_.store(false);
+    }
+}
+
+static void stopConsumer() {
+    if (notifyQueue_ == nullptr) return;
+
+    if (consumerRunning_.load()) {
+        NotifyLogItem quit{};
+        quit.quit = true;
+        bool ok = xQueueSend(notifyQueue_, &quit, pdMS_TO_TICKS(1000)) == pdTRUE &&
+                  xSemaphoreTake(consumerDone_, pdMS_TO_TICKS(3000)) == pdTRUE;
+        if (!ok) {
+            // Lieber ein Leck als ein gesperrter Mutex oder eine Queue unter einem laufenden Task.
+            writeGattLog("WARN: Log-Consumer beendet sich nicht, wird beim naechsten Start wiederverwendet");
+            return;
+        }
+    }
+    vQueueDelete(notifyQueue_);
+    notifyQueue_ = nullptr;
+}
+
 
 static void sessionTask(void* param) {
     const uint32_t maxWaitMs = 5000;
@@ -340,10 +379,8 @@ static void sessionTask(void* param) {
 
     writeGattLog("===== Baseline erfasst — logge nur noch Änderungen =====");
 
-    notifyQueue_ = xQueueCreate(32, sizeof(NotifyLogItem));
     lastLogTime_.clear();
-    
-    xTaskCreatePinnedToCore(logConsumerTaskFn, "GattLogConsumer", 6144, nullptr, 3, &logConsumerTask_, 1);
+    startConsumer();
 
     for (auto* chr : toSubscribe) {
         chr->subscribe(true, onNotify);
@@ -391,14 +428,8 @@ static void sessionTask(void* param) {
     }
     NimBLEDevice::deleteClient(client);
 
-    if (logConsumerTask_ != nullptr) {
-        vTaskDelete(logConsumerTask_);
-        logConsumerTask_ = nullptr;
-    }
-    if (notifyQueue_ != nullptr) {
-        vQueueDelete(notifyQueue_);
-        notifyQueue_ = nullptr;
-    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+    stopConsumer();
 
     ConnectedLog::stopLogging(conn_handle);
     lastValues_.clear();
