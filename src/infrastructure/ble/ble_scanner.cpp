@@ -371,13 +371,15 @@ static bool parseDeviceInfo(
     }
 
     // --- Manufacturer data: decode ID, name, iBeacon ---
+    manufacturerId = 0;
+    manufacturerName.clear();
     if (device->haveManufacturerData()) {
         std::string mfg = device->getManufacturerData();
-
         if (mfg.size() >= 2) {
             manufacturerId   = (uint8_t)mfg[1] << 8 | (uint8_t)mfg[0];
+            manufacturerName = getManufacturerName(manufacturerId);
         }
-        manufacturerName = getManufacturerName(manufacturerId);
+
         DeviceContext::xpManager.awardXP(2.0f);  // +2.0 XP: manufacturer data decoded
 
         // ← DEBUG: rear Bytes output, to detect CT-Byte
@@ -748,17 +750,14 @@ static bool connectAndReadGATT(
             "Service UUID: " + serviceUuid
         );
 
-        ScanContext::uuidList.push_back("Service UUID: " + serviceUuid);
+        //ScanContext::uuidList.push_back("Service UUID: " + serviceUuid);
 
         for (auto cIt = service->getCharacteristics().begin();
              cIt != service->getCharacteristics().end(); ++cIt)
         {
             NimBLERemoteCharacteristic* characteristic = *cIt;
+            if (!characteristic) {continue;}
             std::string charUuid = characteristic->getUUID().toString();
-
-            if (!characteristic) {
-                continue;
-            }
 
             ScanContext::uuidList.push_back("Characteristic UUID: " + charUuid);
 
@@ -801,17 +800,6 @@ static bool connectAndReadGATT(
 
             // Existing writable tracking
             if (canWrite) {
-                hasWritableChar = true;
-            }
-
-            // FINGERPRINT PARSER TEST
-
-            // Flag device info fields found via GATT
-            if (charUuid == UUID_MODEL_NUMBER)                            dev.gattHasModelInfo    = true;
-            if (charUuid == UUID_MANUFACTURER_NAME || charUuid == UUID_SERIAL_NUMBER) dev.gattHasIdentityInfo = true;
-
-            // Track writable characteristics
-            if (characteristic->canWrite() || characteristic->canWriteNoResponse()) {
                 hasWritableChar = true;
             }
 
@@ -1463,6 +1451,7 @@ void scanForDevices() {
                       manufacturerId   = (uint8_t)mfg[1] << 8 | (uint8_t)mfg[0];
                   }
                   manufacturerName = getManufacturerName(manufacturerId);
+                  DeviceContext::xpManager.awardXP(2.0f);
 
                   LOG(LOG_GATT, devTag + "Manufacturer: " + manufacturerName.c_str() + "(" + manufacturerId + ")");
               }
