@@ -3,18 +3,11 @@
 #include <Arduino.h>
 #include <atomic>
 
-#include <ESPAsyncWebServer.h>
-
 #include "infrastructure/gps/gps_manager.h"
 #include "infrastructure/wardriving/wigle_logger.h"
 
-// WebServer + WebSocket — defined in network_context.cpp,
-// extern that GhostBLE.ino and Logger be able to access it.
-extern AsyncWebServer server;
-extern AsyncWebSocket ws;
 
 // ============================================================
-//  NetworkContext — WiFi/WebSocket, Wardriving, GPS
 //
 //  Thread-safety:
 //    - std::atomic<bool>  → loop() and ScanTask read/write
@@ -25,13 +18,6 @@ extern AsyncWebSocket ws;
 // ============================================================
 
 namespace NetworkContext {
-
-// ------------------------------------------------------------
-//  WiFi / Web server
-// ------------------------------------------------------------
-extern bool isWebLogActive;   // WebSocket-Logging aktiv
-extern bool wifiStarted;      // SoftAP läuft gerade
-extern bool displayEnabled;   // Websocket active -> Display sleep
 
 // ------------------------------------------------------------
 //  Wardriving
@@ -59,17 +45,9 @@ extern WigleLogger wigleLogger;
 //  Lifecycle-Helpers
 // ------------------------------------------------------------
 
-// Starts SoftAP + WebSocket-Server.
-// Internal Guard prevent double start.
-void startWebServer();
-
-// Stopps WebSocket-Clients, Server and SoftAP clean.
-void stopWebServer();
-
 // Change GPS-Source (GROVE ↔ LORA_CAP).
 // Return false if Wardriving isn't active.
 bool switchGPSSource();
-
 bool isGPSSourceGrove();
 bool isGPSSourceLora();
 void setGPSSourceGrove();

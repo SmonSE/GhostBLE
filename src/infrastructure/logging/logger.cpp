@@ -200,18 +200,6 @@ void LOG(LogCategory category, const String& msg) {
     }
 
     // ─────────────────────────────────────────────
-    // WEB
-    // ─────────────────────────────────────────────
-    if ((targets & TARGET_WEB) &&
-        ws.count() > 0 &&
-        ws.availableForWriteAll()) {
-
-        if (category & LOG_GATT) {
-            ws.textAll(msg);
-        }
-    }
-
-    // ─────────────────────────────────────────────
     // SD
     // ─────────────────────────────────────────────
     if ((targets & TARGET_SD) && sdInitialized) {

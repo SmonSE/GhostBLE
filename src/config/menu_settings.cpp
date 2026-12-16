@@ -1,6 +1,7 @@
 #include "menu_settings.h"
 #include "ui/menu/menu_controller.h"
 #include "infrastructure/logging/logger.h"
+#include "app/context/scan_context.h"
 
 MenuSettings menuSettings;
 
@@ -26,11 +27,14 @@ void MenuSettings::begin() {
     bool wardriving = prefs.getBool("wardrive",  false);
 
     uint16_t logMask = prefs.getUShort("logMask", logGetEnabledCategories());  // ← VOR prefs.end()
+    
+    bool skipApple = prefs.getBool("skipApple", true);
 
     prefs.end();
 
+    MenuController::setSkipAppleGatt(skipApple);
+
     MenuController::setResearchMode(research);
-    MenuController::setWifiEnabled(wifi);
     MenuController::setWardriving(wardriving);
     logSetEnabledCategories(logMask);   // ← Setzen bleibt nach prefs.end(), das ist okay
 
@@ -49,10 +53,11 @@ void MenuSettings::save() {
     prefs.putUChar("alarmVol", MenuController::getAlarmVolume());
 
     prefs.putBool("research",  MenuController::getResearchMode());
-    prefs.putBool("wifi",      MenuController::getWifiEnabled());
     prefs.putBool("wardrive",  MenuController::getWardriving());
 
     prefs.putUShort("logMask", logGetEnabledCategories());
+
+    prefs.putBool("skipApple", MenuController::getSkipAppleGatt());
 
     prefs.end();
     LOG(LOG_CONTROL, "Menu settings saved to NVS");

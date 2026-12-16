@@ -37,8 +37,6 @@
 #include "infrastructure/platform/hardware.h"
 #include "infrastructure/lora/lora_scanner.h"
 
-#include "web/web_sender.h"
-
 
 static float         smoothedVoltage    = 0;
 static int           displayedPercent   = -1;
@@ -314,7 +312,6 @@ void showHelpOverlay() {
     } else {
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Hold BtnG0   BLE Scan"); y += lineH;
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn D        Display sleep"); y += lineH;
-        M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn FN       WiFi On/Off"); y += lineH;
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn L        LoRaWan Scanner"); y += lineH;
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn M/Q      Main/Quick Menu"); y += lineH;
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn P        Pointer in log"); y += lineH;
@@ -627,7 +624,6 @@ void showHappyExpressionTask(void* parameter) {
 // ----------------------------------------------------------------
 void drawStatusIcons(int x, int y) {
     if (MenuController::isOpen() || SusDeviceView::isOpen() || FinderListView::isOpen() || ApproachView::isOpen() || FileManagerView::isOpen() || UIContext::helpOverlayVisible || ConnectedDeviceView::isOpen() || GattConsoleView::isOpen() ) return;
-    drawWifiIcon(x, y, NetworkContext::isWebLogActive);  // isWebLogActive → network_context later
 
     if (ScanContext::bleScanEnabled.load()) {
         drawScanIcon(x + 15, y + 1, SCAN_RUNNING, 3);
@@ -805,8 +801,8 @@ void drawXPBar(int x, int y, bool forceRedraw = false)
 void showResearchMode() {
     bool currentState = UIContext::isResearchModeActive.load();
 
-    int cx = 10;
-    int cy = 22;
+    int cx = 7;
+    int cy = 7;    
 
     uint16_t col = currentState ? 0x07FF : 0x4208;
 
@@ -824,6 +820,4 @@ void showFindingCounter(int sniffed, int sus, int spotted) {
     drawStats(sniffed, sus, spotted, STATS_X, STATS_Y_START);
     drawXPBar(LEVEL_TEXT_X, BOTTOM_BAR_Y, false);
     showResearchMode();
-
-    WebSender::sendStats();
 }
