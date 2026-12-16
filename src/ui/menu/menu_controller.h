@@ -34,7 +34,6 @@ struct MenuState {
     // AUDIO (master + per-category)
     bool audioEnabled      = true;
     bool audioSuspicious   = true;
-    bool audioFlock        = true;
     bool audioDrone        = false;
     bool audioFlipper      = true;
     bool audioEvilMode     = false;
@@ -52,9 +51,6 @@ void setAudioEnabled(bool v);
 
 bool getAudioSuspicious();
 void setAudioSuspicious(bool v);
-
-bool getAudioFlock();
-void setAudioFlock(bool v);
 
 bool getAudioDrone();
 void setAudioDrone(bool v);

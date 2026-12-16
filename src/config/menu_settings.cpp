@@ -13,7 +13,6 @@ void MenuSettings::begin() {
 
     MenuController::setAudioEnabled   (prefs.getBool("audioEn",   true));
     MenuController::setAudioSuspicious(prefs.getBool("audioSusp", true));
-    MenuController::setAudioFlock     (prefs.getBool("audioFlock",true));
     MenuController::setAudioDrone     (prefs.getBool("audioDrone",true));
     MenuController::setAudioFlipper   (prefs.getBool("audioFlip", true));
 
@@ -48,7 +47,6 @@ void MenuSettings::save() {
 
     prefs.putBool("audioEn",   MenuController::getAudioEnabled());
     prefs.putBool("audioSusp", MenuController::getAudioSuspicious());
-    prefs.putBool("audioFlock",MenuController::getAudioFlock());
     prefs.putBool("audioDrone",MenuController::getAudioDrone());
     prefs.putBool("audioFlip", MenuController::getAudioFlipper());
     prefs.putUChar("brightness", MenuController::getBrightness());

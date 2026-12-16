@@ -137,13 +137,11 @@ static void applyBrightness(uint8_t val) {
 
 bool getAudioEnabled()     { return state_ ? state_->audioEnabled     : true; }
 bool getAudioSuspicious()  { return state_ ? state_->audioSuspicious  : true; }
-bool getAudioFlock()       { return state_ ? state_->audioFlock       : true; }
 bool getAudioDrone()       { return state_ ? state_->audioDrone       : true; }
 bool getAudioFlipper()     { return state_ ? state_->audioFlipper     : true; }
 
 void setAudioEnabled(bool v)    { if (state_) state_->audioEnabled    = v; }
 void setAudioSuspicious(bool v) { if (state_) state_->audioSuspicious = v; }
-void setAudioFlock(bool v)      { if (state_) state_->audioFlock      = v; }
 void setAudioDrone(bool v)      { if (state_) state_->audioDrone      = v; }
 void setAudioFlipper(bool v)    { if (state_) state_->audioFlipper    = v; }
 
@@ -347,7 +345,6 @@ static void buildItems() {
     toggle("Audio",           s.audioEnabled);
     if (source == ScannerSource::BLE){
         toggle(" Suspicious",      s.audioSuspicious, true, &s.audioEnabled);
-        toggle(" Flock camera",    s.audioFlock,      true, &s.audioEnabled);
         toggle(" Drone",           s.audioDrone,      true, &s.audioEnabled);
         toggle(" Flipper Zero",    s.audioFlipper,    true, &s.audioEnabled);
     } else {
