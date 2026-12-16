@@ -5,6 +5,7 @@
 
 MenuSettings menuSettings;
 
+static constexpr uint8_t LOG_MASK_VERSION = 1;
 static const char* NS = "ghostble_menu";
 
 void MenuSettings::begin() {
@@ -23,20 +24,21 @@ void MenuSettings::begin() {
     MenuController::setBrightness(brightness);
 
     bool research   = prefs.getBool("research",  false);
-    bool wifi       = prefs.getBool("wifi",      false);
     bool wardriving = prefs.getBool("wardrive",  false);
-
-    uint16_t logMask = prefs.getUShort("logMask", logGetEnabledCategories());  // ← VOR prefs.end()
-    
     bool skipApple = prefs.getBool("skipApple", true);
+
+    uint16_t logMask = logGetEnabledCategories();   // Default aus logger.cpp
+    if (prefs.getUChar("logMaskVer", 0) == LOG_MASK_VERSION) {
+        logMask = prefs.getUShort("logMask", logMask);
+    }
 
     prefs.end();
 
-    MenuController::setSkipAppleGatt(skipApple);
+    logSetEnabledCategories(logMask);
 
+    MenuController::setSkipAppleGatt(skipApple);
     MenuController::setResearchMode(research);
     MenuController::setWardriving(wardriving);
-    logSetEnabledCategories(logMask);   // ← Setzen bleibt nach prefs.end(), das ist okay
 
     LOG(LOG_SYSTEM, "Menu settings loaded");
 }
@@ -56,6 +58,7 @@ void MenuSettings::save() {
     prefs.putBool("wardrive",  MenuController::getWardriving());
 
     prefs.putUShort("logMask", logGetEnabledCategories());
+    prefs.putUChar("logMaskVer", LOG_MASK_VERSION);
 
     prefs.putBool("skipApple", MenuController::getSkipAppleGatt());
 
