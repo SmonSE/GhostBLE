@@ -65,7 +65,7 @@ most overlooked privacy leak in daily life.
 | **M5Stack Cardputer** | ESP32-S3 | 240×135 LCD | Yes | Yes |
 | **M5StickS3** | ESP32-S3 | 240×135 LCD | No (2 buttons) | No |
 
-All devices support BLE scanning, GATT connections, GPS wardriving, WiFi dashboard. The Cardputer adds keyboard controls, SD card logging, XP persistence, and screenshot capture.
+All devices support BLE scanning, GATT connections, GPS wardriving. The Cardputer adds keyboard controls, SD card logging, XP persistence, and screenshot capture.
 
 ### 3D printed Cardputer & M5Stick S3 cases
 - [M5 Stack Cardputer ADV Hardcase LoRa Cap](https://makerworld.com/de/models/1810263)
@@ -240,7 +240,6 @@ All findings are logged to multiple channels simultaneously:
 |---------|---------|
 | **Serial** | 115200 baud, structured output |
 | **SD card** | Per-category log files (Cardputer only) |
-| **Web dashboard** | Real-time via WiFi AP and WebSocket |
 
 Log categories: Scan, GATT, Privacy, Security, Beacon, Control, GPS, System, Target, Notify. Each device gets a **session ID** for cross-log correlation.
 
@@ -300,7 +299,6 @@ NibBLEs is the on-screen mascot with context-sensitive expressions and speech bu
 - **Expressions** — happy, sad, angry, glasses (detective), thug life, sleeping, hearts, and more
 - **Speech bubbles** — context-aware messages for idle, scan start, wardriving, suspicious finds, and level-ups
 - **Screenshot capture** — press ENTER on Cardputer to save the current display to SD
-- **Display sleep** — NibBLEs pauses animations when a web client is connected
 
 ---
 
@@ -311,7 +309,6 @@ NibBLEs is the on-screen mascot with context-sensitive expressions and speech bu
 | Key | Action |
 |-----|--------|
 | **Long press BtnG0** (1s) | Toggle BLE scanning on/off |
-| **FN** | Toggle WiFi AP and web dashboard |
 | **TAB** | Toggle wardriving mode |
 | **DEL** | Switch GPS source (Grove / LoRa) |
 | **D** | Display sleep / wakeup |
@@ -357,23 +354,6 @@ module is wired directly to the available GPIOs.
 > (e.g. LoRa module). GhostBLE deselects the LoRa chip select pin before 
 > initializing the SD card to free the shared SPI bus — see `setup()`.
 
-### Web Dashboard
-
-1. Enable WiFi (**FN** on Cardputer or **BtnA** on StickS3)
-2. Connect to WiFi AP **`GhostBLE`** (password: **`ghostble123!`**)
-3. Open **`192.168.4.1`** in a browser
-4. Change Settings for wifissid, wifipwd and device name 
-
-Real-time BLE device discovery via WiFi Access Point and WebSocket:
-
-- **Live device cards** — RSSI signal strength with color coding (green/amber/red), device type tags (CONN, iBeacon, PWN, NOTIFY, SUS)
-- **Trace log** — color-coded by category (scan, gatt, security, beacon, notify, privacy)
-- **Stats bar** — live counters for Spotted / Suspicious / Beacons
-- **Device filter** — filter cards by name or MAC address
-- **Settings panel** — configure device name, face, WiFi SSID and password
-- **Auto-reconnect** — WebSocket reconnects automatically after BLE scan interruptions
-- **Display sleep** — display turns off automatically when a web client connects to save resources
-
 ---
 
 ## Architecture
@@ -414,7 +394,6 @@ pio test -e native -v
 3. Install required libraries via Library Manager:
    - `M5Cardputer` / `M5Unified` — hardware abstraction
    - `NimBLE-Arduino` — BLE stack
-   - `ESPAsyncWebServer`, `AsyncTCP` — web dashboard
    - `TinyGPSPlus` — GPS parsing
 4. Open `GhostBLE.ino`, compile, and upload
 
@@ -524,11 +503,10 @@ GhostBLE/
 │   │   ├── logging/         # Multi-target logger
 │   │   ├── platform/        # Hardware abstraction
 │   │   └── wardriving/      # WiGLE logger
-│   ├── ui/
-│   │   ├── expression/      # NibBLEs animations
-│   │   ├── icons/           # Status icons
-│   │   └── overlay/         # Draw helpers
-│   └── web/                 # Web dashboard, WebSender, LogReplayer
+│   └── ui/
+│       ├── expression/      # NibBLEs animations
+│       ├── icons/           # Status icons
+│       └── overlay/         # Draw helpers
 ├── test/
 │   ├── mocks/               # Arduino stubs for native builds
 │   └── test_exposure/       # Google Test suite for exposure analyzer

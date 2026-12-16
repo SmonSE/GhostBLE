@@ -65,11 +65,11 @@ void setAudioFlipper(bool v);
 bool getResearchMode();
 void setResearchMode(bool v);
 
-bool getWifiEnabled();
-void setWifiEnabled(bool v);
-
 bool getWardriving();
 void setWardriving(bool v);
+
+bool getSkipAppleGatt();
+void setSkipAppleGatt(bool v);
 
 void toggleDisplaySleep();
 

@@ -16,6 +16,7 @@ std::atomic<ScannerSource> scannerSource{ScannerSource::BLE};
 std::atomic<bool> bleScanEnabled{false};
 std::atomic<bool> scanIsRunning{false};
 std::atomic<bool> scanCancelRequested{false};
+std::atomic<bool> skipAppleGatt{true};
 
 // ------------------------------------------------------------
 //  Found devices

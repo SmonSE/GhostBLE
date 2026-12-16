@@ -32,6 +32,7 @@ extern std::atomic<ScannerSource> scannerSource;
 extern std::atomic<bool> bleScanEnabled;       // User hat Scan aktiviert
 extern std::atomic<bool> scanIsRunning;        // Scan-Schleife läuft gerade
 extern std::atomic<bool> scanCancelRequested;
+extern std::atomic<bool> skipAppleGatt;        // true = Apple-Geräte nicht verbinden
 
 // ------------------------------------------------------------
 //  Gefundene Geräte

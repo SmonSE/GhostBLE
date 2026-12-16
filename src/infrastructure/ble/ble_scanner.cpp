@@ -37,8 +37,6 @@
 #include "infrastructure/ble/handler/sdo_handlers.h"
 #include "infrastructure/audio/audio_alerts.h"
 
-#include "web/web_sender.h"
-
 
 // ---------------------------------------------------------------------------
 //  Device registry — tracks seen devices across scan cycles.
@@ -115,6 +113,13 @@ static void logGpsTimestampToActiveCategories(const String& devTag)
 
         LOG(category, gpsMsg);
     }
+}
+
+static bool isAppleDevice(const NimBLEAdvertisedDevice* device) {
+    if (!device->haveManufacturerData()) return false;
+    std::string mfg = device->getManufacturerData();
+    return mfg.size() >= 2 &&
+           (uint8_t)mfg[0] == 0x4C && (uint8_t)mfg[1] == 0x00;
 }
 
 // Extra Payload
@@ -372,7 +377,7 @@ static bool parseDeviceInfo(
     }
 
     // --- Dedup: skip already-seen fingerprints (handles rotating MACs) ---
-    bool isApple = (manufacturerId == 0x004C) || (manufacturerName == "Apple Inc.");
+    bool isApple = isAppleDevice(device);
     SoftFingerprint fp = isApple
                        ? createAppleFingerprint(device, localName, ScanContext::rssi.load())
                        : createFingerprint(device);
@@ -957,10 +962,8 @@ static bool connectAndReadGATT(
         vTaskDelay(pdMS_TO_TICKS(2000));
 
         // Ui expression task for angry face if display is enabled
-        if (NetworkContext::displayEnabled) {
-            UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
-                UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
-        }
+        UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
+            UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
 
         return true;  // target found for this device
     }
@@ -1042,12 +1045,12 @@ void scanForDevices() {
 
     pScan->clearResults();
     pScan->setActiveScan(UIContext::isResearchModeActive.load()); // set by research mode that user device to active scan for more aggressive fingerprinting
-    pScan->setPhy(NimBLEScan::Phy::SCAN_ALL);
+    pScan->setPhy(NimBLEScan::Phy::SCAN_1M);
     pScan->setInterval(BLE_SCAN_INTERVAL);
     pScan->setWindow(BLE_SCAN_WINDOW);
     delay(100);  // brief stability delay before scan
 
-    NimBLEScanResults results = pScan->getResults(3000);  // 3-second scan window
+    NimBLEScanResults results = pScan->getResults(4000);  // 4-second scan window
 
     // Brief advertising window before processing — lets peers discover us
     vTaskDelay(pdMS_TO_TICKS(ADV_WINDOW_MS));
@@ -1178,8 +1181,6 @@ void scanForDevices() {
             ExposureResult exposure = analyzeExposure(dev);
             handleExposureResult(exposure, manufacturerName, devTag);
 
-            WebSender::sendDevice(dev, devSessionId, currentRSSI, isIBeacon, dev.hasNotifyData);
-
             //  Ui expression task for sad face if display is enabled
             if (!UIContext::isAngryTaskRunning.load()) {
                 UIExpressionTasks::showIfNotRunning(showSadExpressionTask, "SadFace",
@@ -1197,19 +1198,29 @@ void scanForDevices() {
         }
 
         // --- Create NimBLE client ---
-        pClient = NimBLEDevice::createClient();
-        if (!pClient) {
-            LOG(LOG_SYSTEM, "Failed to create BLE client — skipping device.");
-            continue;
-        }
-        pClient->setConnectTimeout(3 * 1000);  // 3-second connection timeout
+        const bool skipConnect =
+            ScanContext::skipAppleGatt.load() && isAppleDevice(device);
 
-        vTaskDelay(pdMS_TO_TICKS(200));  // brief delay for stable connection
+        if (skipConnect) {
+            LOG(LOG_GATT, devTag + "Apple device, GATT connect skipped");
+        }
+
+        // --- Create NimBLE client (nur wenn wir wirklich verbinden) ---
+        pClient = nullptr;
+        if (!skipConnect) {
+            pClient = NimBLEDevice::createClient();
+            if (!pClient) {
+                LOG(LOG_SYSTEM, "Failed to create BLE client — skipping device.");
+                continue;
+            }
+            pClient->setConnectTimeout(3 * 1000);
+            vTaskDelay(pdMS_TO_TICKS(200));
+        }
 
         // ---------------------------------------------------------------
         //  GATT connection branch
         // ---------------------------------------------------------------
-        if (ScanContext::is_connectable && pClient->connect(*device)) {
+        if (!skipConnect && ScanContext::is_connectable && pClient->connect(*device)) {
             // get Device scan count
             int remaining = results.getCount() - i;
 
@@ -1401,8 +1412,6 @@ void scanForDevices() {
                 ExposureResult exposure = analyzeExposure(dev);
                 handleExposureResult(exposure, manufacturerName, devTag);
 
-                WebSender::sendDevice(dev, devSessionId, currentRSSI, isIBeacon, dev.hasNotifyData);
-
                 // Ui expression task for glasses detected if display is enabled
                 if (!UIContext::isAngryTaskRunning.load()) {
                     UIExpressionTasks::showIfNotRunning(showGlassesExpressionTask, "BLEGlasses",
@@ -1469,10 +1478,8 @@ void scanForDevices() {
                     vTaskDelay(pdMS_TO_TICKS(2000));
 
                     // Ui expression task for angry face
-                    if (NetworkContext::displayEnabled) {
-                        UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
-                            UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
-                    }
+                    UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
+                        UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
                 }
               }
 
@@ -1504,7 +1511,8 @@ void scanForDevices() {
           }
 
           String reason;
-          if (currentRSSI <= RSSI_IGNORE_THRESHOLD)  reason = "Too far / weak signal";
+          if (skipConnect)                                reason = "Apple device (GATT skipped)";
+          else if (currentRSSI <= RSSI_IGNORE_THRESHOLD)  reason = "Too far / weak signal";
           else if (currentRSSI <= RSSI_CONNECT_THRESHOLD) reason = "Weak or unstable signal";
           else                                            reason = "Protected (no pairing possible)";
 
@@ -1537,16 +1545,16 @@ void scanForDevices() {
           ExposureResult exposure = analyzeExposure(dev);
           handleExposureResult(exposure, manufacturerName, devTag);
 
-          WebSender::sendDevice(dev, devSessionId, currentRSSI, isIBeacon, dev.hasNotifyData);
-
-        // Ui expression task for sad face if display is enabled
-        if (!UIContext::isAngryTaskRunning.load()) {
-            UIExpressionTasks::showIfNotRunning(showSadExpressionTask, "SadFace",
-                UIContext::isSadTaskRunning, UIContext::sadTaskHandle, 4096, 3, 1);
+          if (!skipConnect) {
+              // Ui expression task for sad face if display is enabled
+              if (!UIContext::isAngryTaskRunning.load()) {
+                  UIExpressionTasks::showIfNotRunning(showSadExpressionTask, "SadFace",
+                      UIContext::isSadTaskRunning, UIContext::sadTaskHandle, 4096, 3, 1);
+              }
+              delay(500);
+          }
         }
-          delay(500);
-        }
-
+        
         // --- Wardriving: log device with GPS coordinates if fix is valid ---
         if (NetworkContext::wardrivingEnabled.load()) {
             NetworkContext::gpsManager.update();
@@ -1564,13 +1572,12 @@ void scanForDevices() {
                 );
             }
         }
-        // --- Clean up NimBLE client ---
-        if (pClient != nullptr && pClient->isConnected()) {
-            pClient->disconnect();
+        if (pClient != nullptr) {
+            if (pClient->isConnected()) pClient->disconnect();
+            NimBLEDevice::deleteClient(pClient);
+            pClient = nullptr;
         }
-        NimBLEDevice::deleteClient(pClient);
-        pClient = nullptr;
-        delay(500);  // brief delay to ensure clean disconnection before next iteration
+        delay(500);
     }   // end per-device loop
 
     // =======================================================================

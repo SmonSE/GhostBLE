@@ -190,15 +190,6 @@ void setResearchMode(bool v) {
     showResearchMode();
 }
 
-bool getWifiEnabled() {
-    return NetworkContext::wifiStarted;
-}
-
-void setWifiEnabled(bool v) {
-    if (NetworkContext::wifiStarted == v) return;
-    toggleWiFi();
-}
-
 bool getWardriving() {
     return NetworkContext::wardrivingEnabled.load();
 }
@@ -207,6 +198,9 @@ void setWardriving(bool v) {
     if (NetworkContext::wardrivingEnabled.load() == v) return;
     toggleWardriving();
 }
+
+bool getSkipAppleGatt()       { return ScanContext::skipAppleGatt.load(); }
+void setSkipAppleGatt(bool v) { ScanContext::skipAppleGatt.store(v); }
 
 // Build item table — called in init()
 static void buildItems() {
@@ -301,8 +295,11 @@ static void buildItems() {
         section("SCAN");
         toggleAction("Research Mode",
             []() { return getResearchMode(); },
-            []() { setResearchMode(!getResearchMode()); 
-            });
+            []() { setResearchMode(!getResearchMode()); });
+
+        toggleAction("Skip Apple GATT",
+            []() { return getSkipAppleGatt(); },
+            []() { setSkipAppleGatt(!getSkipAppleGatt()); });
     } else {
         // Lora scanner does not have these categories, so we can disable them
     }
@@ -321,12 +318,6 @@ static void buildItems() {
     }  else {
         // Lora scanner does not have these categories, so we can disable them
     }
-
-    // ── WIRELESS ─────────────────────────────────────────────
-    section("WIRELESS");
-    toggleAction("WiFi Web UI",
-        []() { return getWifiEnabled(); },
-        []() { setWifiEnabled(!getWifiEnabled()); });
 
     // ── WARDRIVE ─────────────────────────────────────────────
     if (source == ScannerSource::BLE){
@@ -394,7 +385,6 @@ static void buildItems() {
 }
 
 // ── Drawing helpers ───────────────────────────────────────────
-
 static void drawCheckbox(int x, int y, bool on) {
     int sz = 7;
     if (on) {

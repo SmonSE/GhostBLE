@@ -1,9 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
-#include <ESPAsyncWebServer.h>
 
-extern AsyncWebSocket ws;
 extern SemaphoreHandle_t logMutex;
 
 // ===== Log Categories (bitmask) =====

@@ -3,8 +3,6 @@
 #include <vector>
 #include <unordered_set>
 #include <NimBLEDevice.h>
-#include <WiFi.h>
-#include <AsyncTCP.h>
 
 #include "app/context/ui_context.h"
 #include "app/context/network_context.h"
@@ -158,11 +156,8 @@ void scanTask(void* parameter) {
 
 // Forward declarations
 void onLongPress();
-void toggleWiFi();
 void toggleWardriving();
 void switchGPSSource();
-void startWebLogServer();
-void stopWebLogServer();
 
 // Button long press tracking
 unsigned long buttonAPressStart = 0;
@@ -260,8 +255,6 @@ if (!DeviceContext::deviceConfig.getFirstBootDone()) {
 
   showScanIcon();
 
-  logEnableTarget(TARGET_WEB);
-
   nibblesSpeechBegin();
 
   ScanContext::scanIsRunning = false;
@@ -291,11 +284,11 @@ void loop() {
       }
   }
   
-  static unsigned long lastCleanup = 0;
-  if (NetworkContext::isWebLogActive && millis() - lastCleanup > 1000) {
-      ws.cleanupClients();
-      lastCleanup = millis();
-  }
+  //static unsigned long lastCleanup = 0;
+  //if (NetworkContext::isWebLogActive && millis() - lastCleanup > 1000) {
+  //    ws.cleanupClients();
+  //    lastCleanup = millis();
+  //}
 
   hardwareUpdate();
   unsigned long currentTime = millis();
@@ -473,7 +466,7 @@ if (M5Cardputer.Keyboard.isChange()) {
       // ── Nichts offen: globale Shortcuts ──
       if (status.fn && !ScanContext::bleScanEnabled) {
         LOG(LOG_CONTROL, "FN pressed");
-        toggleWiFi();
+        //toggleWiFi();
       }
       if (status.tab && !ScanContext::bleScanEnabled) {
         LOG(LOG_CONTROL, "TAB pressed");
@@ -523,15 +516,6 @@ if (M5Cardputer.Keyboard.isChange()) {
             return;
         }
         if (key == 'd' || key == 'D') {
-            NetworkContext::displayEnabled = !NetworkContext::displayEnabled;
-
-            if (NetworkContext::displayEnabled) {
-                M5.Lcd.wakeup();
-                LOG(LOG_CONTROL, "D pressed — display ON");
-            } else {
-                M5.Lcd.sleep();
-                LOG(LOG_CONTROL, "D pressed — display OFF");
-            }
 
             return;
         }
@@ -595,7 +579,6 @@ if (M5Cardputer.Keyboard.isChange()) {
 // ================================================================
 //  Cardputer Button Handling
 // Button A: long press (1s) = toggle BLE scan
-//           short press = toggle WiFi (on 2-button devices)
 //           3s hold = help overlay (on 2-button devices)
 // ================================================================ 
 #if defined(CARDPUTER)
@@ -1248,22 +1231,6 @@ void onLongPress() {
   }
 }
 
-void toggleWiFi() {
-  if (NetworkContext::wifiStarted) {
-    LOG(LOG_CONTROL,"WIFI / WEB SERVER OFF");
-    stopWebLogServer();
-    NetworkContext::wifiStarted = false;
-    NetworkContext::isWebLogActive = false;
-    logDisableTarget(TARGET_WEB);
-  } else {
-    LOG(LOG_CONTROL,"WIFI / WEB SERVER ON");
-    startWebLogServer();
-    NetworkContext::wifiStarted = true;
-    NetworkContext::isWebLogActive = true;
-    logEnableTarget(TARGET_WEB);
-  }
-}
-
 void toggleWardriving() {
   Serial.printf("call toggleWardriving\n");
     if (NetworkContext::wardrivingEnabled.load()) {
@@ -1289,5 +1256,3 @@ void toggleWardriving() {
 }
 
 void switchGPSSource()  { NetworkContext::switchGPSSource();  }
-void startWebLogServer(){ NetworkContext::startWebServer();   }
-void stopWebLogServer() { NetworkContext::stopWebServer();    }

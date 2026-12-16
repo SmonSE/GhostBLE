@@ -90,14 +90,13 @@ bool looksLikePersonalName(const std::string& name)
 
 bool looksLikeEnvironmentName(const std::string& name)
 {
+    static const char* const ROOM_WORDS[] = { "kitchen", "bedroom", /* ... */ };
+
     std::string lower = name;
     std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
 
-    for (const auto& word : roomWords)
-    {
-        if (lower.find(word) != std::string::npos)
-            return true;
-    }
+    for (const char* word : ROOM_WORDS)
+        if (lower.find(word) != std::string::npos) return true;
 
     return false;
 }

@@ -3,6 +3,8 @@
 #include <NimBLEDevice.h>
 #include <M5Unified.h>
 
+#include "app/context/ui_context.h"
+
 #include "ui/menu/menu_controller.h"
 #include "ui/finder/finder_list_view.h"
 #include "ui/susview/sus_device_view.h"
@@ -260,8 +262,8 @@ void update() {
 
     NimBLEScan* pScan = NimBLEDevice::getScan();
     pScan->clearResults();
-    pScan->setActiveScan(false);
-    pScan->setPhy(NimBLEScan::Phy::SCAN_ALL);
+    pScan->setActiveScan(UIContext::isResearchModeActive.load()); // set by research mode that user device to active scan for more aggressive fingerprinting
+    pScan->setPhy(NimBLEScan::Phy::SCAN_1M);
     pScan->setInterval(BLE_SCAN_INTERVAL);
     pScan->setWindow(BLE_SCAN_WINDOW);
     pScan->setInterval(40);

@@ -10,8 +10,6 @@ public:
     void setFirstBootDone(bool v);
     String getName() const;
     String getFace() const;
-    String getWifiSSID() const;
-    String getWifiPassword() const;
     bool set(const String& key, const String& value);
     String handleMessage(const String& msg);
     bool getStealthMode() const;

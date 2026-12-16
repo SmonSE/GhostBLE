@@ -3,7 +3,10 @@
 #include <NimBLEDevice.h>
 
 #include "app/context/scan_context.h"
+#include "app/context/ui_context.h"
+
 #include "ui/finder/finder_list_view.h"
+
 #include "infrastructure/logging/logger.h"
 #include "infrastructure/ble/ble_scanner.h"
 
@@ -17,8 +20,8 @@ void scan5s() {
     count_ = 0;
     NimBLEScan* pScan = NimBLEDevice::getScan();
     pScan->clearResults();
-    pScan->setActiveScan(true);
-    pScan->setPhy(NimBLEScan::Phy::SCAN_ALL);
+    pScan->setActiveScan(UIContext::isResearchModeActive.load()); // set by research mode that user device to active scan for more aggressive fingerprinting
+    pScan->setPhy(NimBLEScan::Phy::SCAN_1M);
     pScan->setInterval(BLE_SCAN_INTERVAL);
     pScan->setWindow(BLE_SCAN_WINDOW);
     delay(100);  // brief stability delay before scan
