@@ -19,15 +19,9 @@ static uint8_t categoryTargets[16];
 static uint16_t enabledCategories = LOG_ALL;
 #else
 static uint16_t enabledCategories =
-    LOG_ALL &
-    ~(LOG_SYSTEM |
-      LOG_CONTROL |
-      LOG_SCAN |
-      LOG_PRIVACY |
-      LOG_SECURITY |
-      LOG_BEACON |
-      LOG_NOTIFY |
-      LOG_GPS);
+    LOG_GATT     |
+    LOG_TARGET   |
+    LOG_SNIFFED;
 #endif
 
 // Global target enable mask — controls which outputs are active
@@ -50,8 +44,8 @@ static const char* catFileNames[] = {
     "/GhostBLE/notify.log",     // 9  LOG_NOTIFY
     "/GhostBLE/sniffed.log",    // 10 LOG_SNIFFED
     "/GhostBLE/lora.log",       // 11 LOG_LORA
-    "/GhostBLE/misc.log",       // 12
-    "/GhostBLE/misc.log",       // 13
+    "/GhostBLE/misc.log",       // 12 LOG_MISC
+    "/GhostBLE/detailed.log",   // 13 LOG_DETAILED
     "/GhostBLE/misc.log",       // 14
     "/GhostBLE/misc.log",       // 15
 };

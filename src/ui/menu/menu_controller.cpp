@@ -77,6 +77,8 @@ LOG_TOGGLE_PAIR(Target,   LOG_TARGET)
 LOG_TOGGLE_PAIR(Notify,   LOG_NOTIFY)
 LOG_TOGGLE_PAIR(Sniffed,  LOG_SNIFFED)
 LOG_TOGGLE_PAIR(Lora,     LOG_LORA)
+LOG_TOGGLE_PAIR(Misc,     LOG_MISC)
+LOG_TOGGLE_PAIR(Detailed, LOG_DETAILED)
 
 // ── Menu item definition ──────────────────────────────────────
 struct MenuItem {
@@ -369,6 +371,7 @@ static void buildItems() {
     if (source == ScannerSource::BLE){
         //toggleAction("Scan",       getLogScan,     toggleLogScan);
         toggleAction("Raw GATT Data", getLogGatt,     toggleLogGatt);
+        //toggleAction("Detailed GATT", getLogDetailed, toggleLogDetailed);
         toggleAction("Privacy",       getLogPrivacy,  toggleLogPrivacy);
         toggleAction("Security",      getLogSecurity, toggleLogSecurity);
         toggleAction("Beacon",        getLogBeacon,   toggleLogBeacon);
