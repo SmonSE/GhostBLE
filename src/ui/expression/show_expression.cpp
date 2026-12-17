@@ -5,6 +5,7 @@
 #include "app/context/scan_context.h"
 #include "app/context/network_context.h"
 #include "app/context/ui_context.h"
+#include "app/interaction/nibbles_speech.h"
 
 #include "config/version.h"
 #include "config/ui_config.h"
@@ -394,26 +395,12 @@ void showGlassesExpressionTask(void* parameter) {
         ScanContext::allSpottedDevice.load()
     );
 
-    // Fallback chain: displayName → localName → deviceName → appearanceName
-    // Note: these scan-time strings still come from globals until
-    //       they are moved into ScanContext in a future refactor step.
-    String bubbleText = displayName;
-    if (bubbleText.length() == 0) bubbleText = localName;
-    if (bubbleText.length() == 0) bubbleText = deviceName;
-    if (bubbleText.length() == 0) bubbleText = appearanceName;
+    String bubbleText = UIContext::glassesBubbleText;
 
     if (bubbleText.length() > 0 && !UIContext::isSpeechBubbleActive.load()) {
         clearSpeechBubble();
         if (bubbleText.length() > 16) bubbleText = bubbleText.substring(0, 13) + "...";
         drawBubble(bubbleText.c_str(), BUBBLE_X, BUBBLE_RECT_Y, WHITE, BUBBLE_BORDER_COLOR, BLACK);
-        vTaskDelay(pdMS_TO_TICKS(3000));
-
-    } else if (appearanceName.length() > 0 &&
-               !UIContext::isSpeechBubbleActive.load() &&
-               localName.length() == 0) {
-        clearSpeechBubble();
-        if (appearanceName.length() > 14) appearanceName = appearanceName.substring(0, 11) + "...";
-        drawBubble(appearanceName.c_str(), BUBBLE_X, BUBBLE_RECT_Y, WHITE, BUBBLE_BORDER_COLOR, BLACK);
         vTaskDelay(pdMS_TO_TICKS(3000));
     }
 
@@ -489,9 +476,11 @@ void showAngryExpressionTask(void* parameter) {
     }
     UIContext::isAngryTaskRunning.store(true);
     drawComposite(nibblesFront, NIBBLESFRONT_WIDTH, NIBBLES_FRONT_X, NIBBLES_FRONT_Y,
-                  nibblesAngry, NIBBLESANGRY_WIDTH, NIBBLESANGRY_HEIGHT, 83, 60);
+                nibblesAngry, NIBBLESANGRY_WIDTH, NIBBLESANGRY_HEIGHT, 83, 60);
 
-    vTaskDelay(pdMS_TO_TICKS(2000));
+    drawBubble(nibblesSpeechRandomCurse(), BUBBLE_X, BUBBLE_RECT_Y, 0x2444, 0x07E0, 0x07E0);  
+
+    vTaskDelay(pdMS_TO_TICKS(4000));
 
     int r = esp_random() % 2;
     if (r == 0) {

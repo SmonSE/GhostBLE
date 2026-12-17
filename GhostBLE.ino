@@ -279,16 +279,10 @@ void loop() {
       if (ConnectedDeviceView::isOpen()) {
           ConnectedDeviceView::tick();
       }
-      if (GattConsoleView::isOpen()) {   // NEU
+      if (GattConsoleView::isOpen()) {
           GattConsoleView::tick();
       }
   }
-  
-  //static unsigned long lastCleanup = 0;
-  //if (NetworkContext::isWebLogActive && millis() - lastCleanup > 1000) {
-  //    ws.cleanupClients();
-  //    lastCleanup = millis();
-  //}
 
   hardwareUpdate();
   unsigned long currentTime = millis();

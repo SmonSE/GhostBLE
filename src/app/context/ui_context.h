@@ -61,6 +61,11 @@ extern std::atomic<bool> isChargingState;
 extern std::atomic<int>  batteryPercent;
 
 // ------------------------------------------------------------
+//  Glasses-Bubble-Text  (only loop() read/write)
+// ------------------------------------------------------------
+extern char glassesBubbleText[20];
+
+// ------------------------------------------------------------
 //  Lifecycle-Helpers
 // ------------------------------------------------------------
 

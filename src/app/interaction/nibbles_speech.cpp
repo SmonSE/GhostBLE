@@ -154,6 +154,24 @@ static const char* pickRandom(const char** pool, int count) {
     return pool[random(0, count)];
 }
 
+static const char* curseMessages[] = {
+    "$&%#!",
+    "%/(\"$=Q&\"/",
+    "#@*!&%$?!",
+    "@#$%^&*!",
+    "!?%&$#@*!",
+    "&%$#@!?!!",
+    "*#@!%&?#",
+    "GRRR #@%&!",
+    "?!#$@%&*!?",
+    "%&$#!!!"
+};
+static const int curseMessageCount = sizeof(curseMessages) / sizeof(curseMessages[0]);
+
+const char* nibblesSpeechRandomCurse() {
+    return pickRandom(curseMessages, curseMessageCount);
+}
+
 void nibblesSpeechBegin() {
     unsigned long now = millis();
     lastEventTime = now;
@@ -317,7 +335,7 @@ void nibblesSpeechShow(SpeechContext context) {
 
 void nibblesSpeechShowCustom(const char* message) {
     unsigned long now = millis();
-    UIContext::isSpeechBubbleActive = true;
+    // UIContext::isSpeechBubbleActive = true;
 
     if (lastSpeechTime > 0 && (now - lastSpeechTime < SPEECH_COOLDOWN_MS)) {
         return;

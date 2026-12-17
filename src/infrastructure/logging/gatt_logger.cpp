@@ -3,6 +3,7 @@
 #include <SD.h>
 #include <map>
 #include <atomic>
+#include <algorithm>
 #include <cstring>
 
 #include "app/context/connected_device_context.h"
@@ -199,7 +200,7 @@ static void onNotify(NimBLERemoteCharacteristic* chr, uint8_t* data, size_t len,
     NotifyLogItem item{};
     std::string uuid = chr->getUUID().toString();
     strncpy(item.uuid, uuid.c_str(), sizeof(item.uuid) - 1);
-    item.len = std::min(len, sizeof(item.data));
+    item.len = len < sizeof(item.data) ? len : sizeof(item.data);
     memcpy(item.data, data, item.len);
     item.isNotify = isNotify;
 

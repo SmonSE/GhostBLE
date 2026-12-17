@@ -90,8 +90,26 @@ bool looksLikePersonalName(const std::string& name)
 
 bool looksLikeEnvironmentName(const std::string& name)
 {
-    static const char* const ROOM_WORDS[] = { "kitchen", "bedroom", /* ... */ };
-
+    static const char* const ROOM_WORDS[] = {"wohnzimmer", "küche", "kueche", "bad",
+    "schlafzimmer", "office", "living",
+    "bedroom", "kitchen", "bath",
+    "arbeitszimmer", "gästezimmer", "garage", "büro", "buero", "studio", "workshop",
+    "zimmer", "room", "studio", "workshop",
+    "flur", "hall", "hallway", "corridor",
+    "garten", "garden", "terrasse", "balcony", "balkon", "patio", "yard",
+    "keller", "basement", "attic", "loft", "dachboden",
+    "sauna", "pool", "fitness", "gym", "wellness",
+    "cabin", "shed", "barn", "shed", "garage",
+    "classroom", "lab", "laboratory", "office",
+    "restaurant", "cafe", "bar", "pub",
+    "hotel", "hostel", "motel", "inn",
+    "store", "shop", "market", "supermarket",
+    "school", "university", "college", "campus",
+    "hospital", "clinic", "medical", "health",
+    "church", "temple", "mosque", "synagogue",
+    "stadium", "arena", "theater", "cinema",
+    "airport", "station", "terminal", "platform"};
+    
     std::string lower = name;
     std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
 

@@ -20,8 +20,6 @@ private:
     Preferences prefs;
     String name;
     String face;
-    String wifiSSID;
-    String wifiPassword;
     bool   stealthMode = false;
     bool   firstBootDone = false;
 };
