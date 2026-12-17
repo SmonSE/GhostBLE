@@ -16,7 +16,7 @@ std::atomic<bool> wardrivingEnabled{false};
 // StickS3 Display Sleep
 std::atomic<bool> displaySleepEnabled{false};
 
-std::atomic<bool> displayEnabled{false};
+std::atomic<bool> displayEnabled{true};
 
 // GPS + WiGLE-Logger (einzige Instanzen im Projekt)
 GPSManager  gpsManager;

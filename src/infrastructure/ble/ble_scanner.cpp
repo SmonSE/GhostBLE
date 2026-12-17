@@ -46,6 +46,12 @@ DeviceRegistry registry;
 RssiTracker    rssiTracker;
 NimBLEClient*  pClient = nullptr;
 
+// ---------------------------------------------------------------------------
+// Per-device: speech bubble already shown by the advertisement check,
+// so the GATT check doesn't show it a second time.
+// ---------------------------------------------------------------------------
+static std::atomic<bool>  biscuitAnnounced{false};
+static std::atomic<bool>  teslaAnnounced{false};
 
 // ---------------------------------------------------------------------------
 //  Heart animation task flag.
@@ -928,19 +934,18 @@ static bool connectAndReadGATT(
         }
     }
 
-    if (isBiscuit) {
-        //LOG(LOG_TARGET, devTag + "Xiao Biscuit detected via GATT service");
+    if (isBiscuit && !biscuitAnnounced) {
         nibblesSpeechShowCustom(biscuitMsgs[random(BISCUIT_MSG_COUNT)]);
+        biscuitAnnounced = true;
     }
 
     if (isFlipper) {
-        //LOG(LOG_TARGET, devTag + "Flipper Zero detected via GATT service");
         nibblesSpeechShowCustom(flipperMsgs[random(FLIPPER_MSG_COUNT)]);
     }
 
-    if (isTesla) {
-        //LOG(LOG_TARGET, devTag + "Tesla vehicle detected via GATT service");
+    if (isTesla && !teslaAnnounced) {
         nibblesSpeechShowCustom(teslaMsgs[random(TESLA_MSG_COUNT)]);
+        teslaAnnounced = true;
     }
 
     // Fallback / cross-check: NotifyHandler::lastNotifyCount() only counts
@@ -962,16 +967,15 @@ static bool connectAndReadGATT(
         vTaskDelay(pdMS_TO_TICKS(2000));
 
         // Ui expression task for angry face if display is enabled
-        if (NetworkContext::displayEnabled) {
+        if (!UIContext::isAngryTaskRunning.load()) {
             UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
                 UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
-        }    
+        }
 
         return true;  // target found for this device
     }
 
     LOG(LOG_GATT,gattFingerprint.toString());
-
     return false;  // no target found — continue
 }
 
@@ -1030,6 +1034,10 @@ void scanForDevices() {
     uint16_t   manufacturerId   = 0;
     String     manufacturerName = "Unknown";
 
+    ScanContext::targetFound = false;
+    biscuitAnnounced = false;
+    teslaAnnounced   = false;
+
     // ============================================================
     // OPTIONAL: Reset statistics
     // ============================================================
@@ -1052,7 +1060,7 @@ void scanForDevices() {
     pScan->setWindow(BLE_SCAN_WINDOW);
     delay(100);  // brief stability delay before scan
 
-    NimBLEScanResults results = pScan->getResults(4000);  // 4-second scan window
+    NimBLEScanResults results = pScan->getResults(3000);  // 3-second scan window
 
     // Brief advertising window before processing — lets peers discover us
     vTaskDelay(pdMS_TO_TICKS(ADV_WINDOW_MS));
@@ -1066,14 +1074,29 @@ void scanForDevices() {
     LOG(LOG_SCAN, "Devices found: " + String(results.getCount()));
     nibblesSpeechNotifyEvent();
 
+    // Process the strongest devices first: a nearby device must not wait behind
+    // 20 hopeless ones (each failed connect costs ~4 s).
+    const int total = results.getCount();
+    std::vector<std::pair<int, int>> order;          // (rssi, index into results)
+    order.reserve(total);
+    for (int k = 0; k < total; k++) {
+        const NimBLEAdvertisedDevice* d = results.getDevice(k);
+        if (d) order.emplace_back(d->getRSSI(), k);
+    }
+    std::sort(order.begin(), order.end(),
+            [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
+                return a.first > b.first;          // strongest first
+            });
+
     // ===================================================================
     //  Per-device processing loop
     // ===================================================================
-    for (int i = 0; i < results.getCount(); i++) {
+    for (int n = 0; n < (int)order.size(); n++) {
+        const int i = order[n].second;
         serviceSummary.clear();
         // ── Cooporative abort — someone with exclusive access requested ──
         if (ScanContext::scanCancelRequested.load()) {
-            LOG(LOG_SCAN, "Scan cancelled mid-loop (" + String(i) + "/" + String(results.getCount()) + " devices processed)");
+            LOG(LOG_SCAN, "Scan cancelled mid-loop (" + String(n) + "/" + String(total) + " devices processed)");
             break;
         }
 
@@ -1158,12 +1181,14 @@ void scanForDevices() {
             LOG(LOG_TARGET, devTag + "Tesla vehicle detected: " + localName);
             String teslaMsg = localName.startsWith("Tesla ") ? localName : "Tesla found!";
             nibblesSpeechShowCustom(teslaMsg.c_str());
+            teslaAnnounced = true;
         }
 
         // --- Xiao Biscuit detection via GATT service UUID ---
         if (isXiaoBiscuitDevice(localName, "")) {
             LOG(LOG_TARGET, devTag + "Xiao Biscuit detected: " + localName);
             nibblesSpeechShowCustom(biscuitMsgs[random(BISCUIT_MSG_COUNT)]);
+            biscuitAnnounced = true;
         }
 
         if (!ScanContext::is_connectable) {
@@ -1200,16 +1225,17 @@ void scanForDevices() {
         }
 
         // --- Create NimBLE client ---
-        const bool skipConnect =
-            ScanContext::skipAppleGatt.load() && isAppleDevice(device);
+        const bool skipConnect = ScanContext::skipAppleGatt.load() && isAppleDevice(device);
 
         if (skipConnect) {
             LOG(LOG_GATT, devTag + "Apple device, GATT connect skipped");
         }
 
-        // --- Create NimBLE client (nur wenn wir wirklich verbinden) ---
+        // --- Create NimBLE client (only if we will really connect) ---
+        const bool tryConnect = !skipConnect && ScanContext::is_connectable;
+
         pClient = nullptr;
-        if (!skipConnect) {
+        if (tryConnect) {
             pClient = NimBLEDevice::createClient();
             if (!pClient) {
                 LOG(LOG_SYSTEM, "Failed to create BLE client — skipping device.");
@@ -1219,12 +1245,27 @@ void scanForDevices() {
             vTaskDelay(pdMS_TO_TICKS(200));
         }
 
+        // --- Connect attempt (result kept for the abort reason) ---
+        bool     connected = false;
+        int      connErr   = 0;
+        uint32_t connMs    = 0;
+        if (tryConnect) {
+            const uint32_t t0 = millis();
+            connected = pClient->connect(*device);
+            connMs    = millis() - t0;
+            if (!connected) connErr = pClient->getLastError();
+
+            LOG(LOG_GATT, devTag + (connected ? "Connect OK" : "Connect FAILED")
+            + " after " + String(connMs) + " ms, err=" + String(connErr)
+            + " (" + String(currentRSSI) + " dBm)");
+        }
+
         // ---------------------------------------------------------------
         //  GATT connection branch
         // ---------------------------------------------------------------
-        if (!skipConnect && ScanContext::is_connectable && pClient->connect(*device)) {
+        if (connected) {
             // get Device scan count
-            int remaining = results.getCount() - i;
+            int remaining = total - n;
 
             // MTU-Verhandlung — Standard ist nur 23 Bytes (20 nutzbar),
             // viele Geräte unterstützen deutlich mehr für lange Characteristics
@@ -1289,6 +1330,7 @@ void scanForDevices() {
                 }
 
                 String modelName;
+                modelName.clear();
                 if (!modelIdentifier.isEmpty()) {
                     modelName    = getAppleModelName(modelIdentifier);
                     displayName  = modelName;
@@ -1411,11 +1453,22 @@ void scanForDevices() {
                 dev.hasManufacturerData = !dev.manufacturer.empty();
                 dev.hasCleartextData = containsCleartext(payloadVec);
 
+                // Snapshot for the glasses task: it runs 2 s later, by then these globals are cleared.
+                // Only write while no task is running, so a running task never sees half a string.
+                if (!UIContext::isGlassesTaskRunning.load()) {
+                    String bubble = displayName;
+                    if (bubble.isEmpty()) bubble = localName;
+                    if (bubble.isEmpty()) bubble = deviceName;
+                    if (bubble.isEmpty()) bubble = appearanceName;
+                    snprintf(UIContext::glassesBubbleText, sizeof(UIContext::glassesBubbleText),
+                            "%s", bubble.c_str());
+                }
+
                 ExposureResult exposure = analyzeExposure(dev);
                 handleExposureResult(exposure, manufacturerName, devTag);
 
                 // Ui expression task for glasses detected if display is enabled
-                if (!UIContext::isAngryTaskRunning.load()) {
+                if (!UIContext::isAngryTaskRunning.load() && !ScanContext::targetFound) {
                     UIExpressionTasks::showIfNotRunning(showGlassesExpressionTask, "BLEGlasses",
                         UIContext::isGlassesTaskRunning, UIContext::glassesTaskHandle, 4096, 4, 1);
                 }
@@ -1480,7 +1533,7 @@ void scanForDevices() {
                     vTaskDelay(pdMS_TO_TICKS(2000));
 
                     // Ui expression task for angry face
-                    if (NetworkContext::displayEnabled) {
+                    if (!UIContext::isAngryTaskRunning.load()) {
                         UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
                             UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
                     }     
@@ -1514,15 +1567,6 @@ void scanForDevices() {
               extractUUIDs(payload);
           }
 
-          String reason;
-          if (skipConnect)                                reason = "Apple device (GATT skipped)";
-          else if (currentRSSI <= RSSI_IGNORE_THRESHOLD)  reason = "Too far / weak signal";
-          else if (currentRSSI <= RSSI_CONNECT_THRESHOLD) reason = "Weak or unstable signal";
-          else                                            reason = "Protected (no pairing possible)";
-
-          LOG(LOG_GATT, devTag + reason + ": " + address
-              + " (" + String(currentRSSI) + " dBm)");
-
           // --- Log full device info even without GATT connection ---
           String indent = StringUtils::indentFromTag(devTag);
           String infoLog = devTag + "Device info (no GATT)\n"
@@ -1551,7 +1595,7 @@ void scanForDevices() {
 
           if (!skipConnect) {
               // Ui expression task for sad face if display is enabled
-              if (!UIContext::isAngryTaskRunning.load()) {
+              if (!UIContext::isAngryTaskRunning.load() && !ScanContext::targetFound) {
                   UIExpressionTasks::showIfNotRunning(showSadExpressionTask, "SadFace",
                       UIContext::isSadTaskRunning, UIContext::sadTaskHandle, 4096, 3, 1);
               }

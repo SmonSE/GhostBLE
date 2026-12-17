@@ -297,7 +297,7 @@ static void buildItems() {
             []() { return getResearchMode(); },
             []() { setResearchMode(!getResearchMode()); });
 
-        toggleAction("Skip Apple GATT",
+        toggleAction("Skip Apple Devices",
             []() { return getSkipAppleGatt(); },
             []() { setSkipAppleGatt(!getSkipAppleGatt()); });
     } else {

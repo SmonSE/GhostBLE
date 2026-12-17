@@ -43,6 +43,11 @@ bool helpOverlayVisible = false;
 std::atomic<bool> isChargingState{false};
 std::atomic<int>  batteryPercent{0};
 
+//------------------------------------------------------------
+//  Glasses-Bubble-Text  (only loop() read/write)
+//------------------------------------------------------------
+char glassesBubbleText[20] = {0};
+
 // ------------------------------------------------------------
 //  Lifecycle-Helpers
 // ------------------------------------------------------------
