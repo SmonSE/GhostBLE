@@ -263,7 +263,7 @@ void update() {
     NimBLEScan* pScan = NimBLEDevice::getScan();
     pScan->clearResults();
     pScan->setActiveScan(UIContext::isResearchModeActive.load()); // set by research mode that user device to active scan for more aggressive fingerprinting
-    pScan->setPhy(NimBLEScan::Phy::SCAN_1M);
+    // pScan->setPhy(NimBLEScan::Phy::SCAN_1M);
     pScan->setInterval(BLE_SCAN_INTERVAL);
     pScan->setWindow(BLE_SCAN_WINDOW);
     pScan->setInterval(40);

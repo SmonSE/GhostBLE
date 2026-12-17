@@ -1055,7 +1055,7 @@ void scanForDevices() {
 
     pScan->clearResults();
     pScan->setActiveScan(UIContext::isResearchModeActive.load()); // set by research mode that user device to active scan for more aggressive fingerprinting
-    pScan->setPhy(NimBLEScan::Phy::SCAN_1M);
+    // pScan->setPhy(NimBLEScan::Phy::SCAN_1M);
     pScan->setInterval(BLE_SCAN_INTERVAL);
     pScan->setWindow(BLE_SCAN_WINDOW);
     delay(100);  // brief stability delay before scan
@@ -1387,10 +1387,7 @@ void scanForDevices() {
                     LOG_GATT, devTag + "Device PHY info\n" +
                     devTag + "ADV TYPE: " + String(device->getAdvType()) +
                     " | LEGACY: " +
-                    String(device->isLegacyAdvertisement() ? "YES" : "NO") +
-                    " | PHY: " +
-                    String(device->getPrimaryPhy()) + "/" +
-                    String(device->getSecondaryPhy())
+                    String(device->isLegacyAdvertisement() ? "YES" : "NO")
                 );
 
                 // --- iBeacon details ---
@@ -1583,10 +1580,7 @@ void scanForDevices() {
             LOG_GATT, devTag + "Device PHY info\n" +
             devTag + "ADV TYPE: " + String(device->getAdvType()) +
             " | LEGACY: " +
-            String(device->isLegacyAdvertisement() ? "YES" : "NO") +
-            " | PHY: " +
-            String(device->getPrimaryPhy()) + "/" +
-            String(device->getSecondaryPhy())
+            String(device->isLegacyAdvertisement() ? "YES" : "NO")
           );
           
           dev.isConnectable = false;
