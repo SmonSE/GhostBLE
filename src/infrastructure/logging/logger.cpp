@@ -142,20 +142,21 @@ void logNewBoot() {
         if (strcmp(catFileNames[i], "/GhostBLE/misc.log") == 0) continue;
 
         LogCategory cat = (LogCategory)(1 << i);
-
+        if (cat == LOG_DETAILED) continue;
         if (!(enabledCategories & (uint16_t)cat)) continue;
 
-        LOG(cat, "");
-        LOG(cat, "==================================================");
+        logForce(cat, "");
+        logForce(cat, "==================================================");
         snprintf(msg, sizeof(msg), "==== [BOOT] NEW BOOT [%s] ====", catFileNames[i]);
-        LOG(cat, msg);
-        LOG(cat, "==================================================");
-        LOG(cat, "");
+        logForce(cat, msg);
+        logForce(cat, "==================================================");
+        logForce(cat, "");
     }
 }
+
 // Internal: resolve effective targets for a category
-static uint8_t getTargets(LogCategory category) {
-    if (!(enabledCategories & (uint16_t)category)) return TARGET_NONE;
+static uint8_t getTargets(LogCategory category, bool force) {
+    if (!force && !(enabledCategories & (uint16_t)category)) return TARGET_NONE;
 
     // Find the first matching bit and get its per-category config
     uint8_t catTargets = TARGET_ALL;
@@ -178,8 +179,9 @@ static const char* getCatFileName(LogCategory category) {
     return catFileNames[7]; // fallback to system.log
 }
 
-void LOG(LogCategory category, const String& msg) {
-    uint8_t targets = getTargets(category);
+// Internal: shared write path for LOG() and logForce()
+static void logWrite(LogCategory category, const String& msg, bool force) {
+    uint8_t targets = getTargets(category, force);
 
     if (targets == TARGET_NONE)
         return;
@@ -214,6 +216,14 @@ void LOG(LogCategory category, const String& msg) {
             xSemaphoreGive(logMutex);
         }
     }
+}
+
+void LOG(LogCategory category, const String& msg) {
+    logWrite(category, msg, false);
+}
+
+void logForce(LogCategory category, const String& msg) {
+    logWrite(category, msg, true);
 }
 
 bool logIsCategoryEnabled(LogCategory category) {
