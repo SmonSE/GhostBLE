@@ -77,7 +77,7 @@ static LogClientCallbacks logCallbacks_;
 
 static void writeGattLog(const String& line) {
     if (ScanContext::scannerSource.load() == ScannerSource::LORA) return;
-    LOG(LOG_DETAILED, "[" + String(millis()) + "] " + line);
+    logForce(LOG_DETAILED, "[" + String(millis()) + "] " + line);
 }
 
 static String hexDump(const std::string& data) {
