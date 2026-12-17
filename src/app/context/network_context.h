@@ -30,6 +30,7 @@ extern std::atomic<bool> wardrivingEnabled;
 //  StickS3 Display Sleep
 // ------------------------------------------------------------
 extern std::atomic<bool> displaySleepEnabled;
+extern std::atomic<bool> displayEnabled;
 
 // ------------------------------------------------------------
 //  GPS  (only loop() have access)

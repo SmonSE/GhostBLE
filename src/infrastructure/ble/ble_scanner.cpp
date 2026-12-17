@@ -962,8 +962,10 @@ static bool connectAndReadGATT(
         vTaskDelay(pdMS_TO_TICKS(2000));
 
         // Ui expression task for angry face if display is enabled
-        UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
-            UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
+        if (NetworkContext::displayEnabled) {
+            UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
+                UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
+        }    
 
         return true;  // target found for this device
     }
@@ -1478,8 +1480,10 @@ void scanForDevices() {
                     vTaskDelay(pdMS_TO_TICKS(2000));
 
                     // Ui expression task for angry face
-                    UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
-                        UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
+                    if (NetworkContext::displayEnabled) {
+                        UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
+                            UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
+                    }     
                 }
               }
 
