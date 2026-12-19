@@ -383,10 +383,17 @@ static bool parseDeviceInfo(
     }
 
     // --- Dedup: skip already-seen fingerprints (handles rotating MACs) ---
-    bool isApple = isAppleDevice(device);
-    SoftFingerprint fp = isApple
-                       ? createAppleFingerprint(device, localName, ScanContext::rssi.load())
-                       : createFingerprint(device);
+    SoftFingerprint fp;
+    if (fmOffline) {
+        // Find My tracker: the key from the advertisement is a stable identity
+        fp.manufacturerHash = 0x004C0012u;
+        fp.serviceHash      = simpleHash(fmKey);
+        fp.appearance       = 0;
+    } else if (isAppleDevice(device)) {
+        fp = createAppleFingerprint(device, localName, ScanContext::rssi.load());
+    } else {
+        fp = createFingerprint(device);
+    }
 
     if (!registry.isNewFingerprint(fp)) {
         return false;
@@ -888,9 +895,9 @@ static bool connectAndReadGATT(
 
                 bool alreadyDumped = !GATTServiceRegistry::getLastResult(serviceUuid).isEmpty();
 
-                if (!alreadyDumped) {
-                    LOG(LOG_SNIFFED, devTag + "ASCII: " + String(rawValue.c_str()));
-                }
+                //if (!alreadyDumped) {
+                //    LOG(LOG_SNIFFED, devTag + "ASCII: " + String(rawValue.c_str()));
+                //}
 
                 if (StringUtils::isLikelyJson(rawValue)) {
                     LOG(LOG_SNIFFED, devTag + "JSON:  " + String(rawValue.c_str()));

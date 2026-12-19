@@ -21,7 +21,6 @@ std::atomic<bool> skipAppleGatt{false};
 // ------------------------------------------------------------
 //  Found devices
 // ------------------------------------------------------------
-std::unordered_set<std::string> seenDevices;
 std::map<std::string, int>      deviceSessionMap;
 std::atomic<int>                nextDeviceSessionId{1};
 
@@ -82,20 +81,6 @@ void reset() {
     rssi.store(0);
 
     targetFound = false;
-}
-
-bool reactiveCleanup(size_t maxDevices, uint32_t minFreeHeap) {
-    if (seenDevices.empty()) return false;
-
-    const bool tooMany   = seenDevices.size() >= maxDevices;
-    const bool heapLow   = ESP.getFreeHeap() < minFreeHeap;
-
-    if (!tooMany && !heapLow) return false;
-
-    // swap-trick gibt auch die reservierte Kapazität frei
-    std::unordered_set<std::string>().swap(seenDevices);
-    deviceSessionMap.clear();
-    return true;
 }
 
 } // namespace ScanContext

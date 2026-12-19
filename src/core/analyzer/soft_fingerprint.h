@@ -1,6 +1,9 @@
 #pragma once
 #include <cstdint>
 #include <NimBLEDevice.h>
+#include <string>
+
+uint32_t simpleHash(const std::string& data);
 
 struct SoftFingerprint {
     uint32_t manufacturerHash = 0;
