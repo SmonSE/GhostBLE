@@ -193,8 +193,7 @@ void setup() {
   LOG(LOG_SYSTEM, "GhostBLE starting...");
 
   UIContext::init();
-
-  M5.Lcd.setRotation(1);
+  //M5.Lcd.setRotation(1);
   M5.Lcd.fillScreen(0x00C4);
   delay(250);
 
@@ -1218,8 +1217,8 @@ void onLongPress() {
     delay(500);
     logNewBoot();
     delay(50);
-    GattLogger::logBootMarker();
-    delay(500);
+    //GattLogger::logBootMarker();
+    //delay(500);
     showFindingCounter(ScanContext::targetConnects, ScanContext::susDevice, ScanContext::allSpottedDevice);
   }
   else {
