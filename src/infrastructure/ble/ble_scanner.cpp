@@ -1095,6 +1095,14 @@ void scanForDevices() {
                 return a.first > b.first;          // strongest first
             });
 
+    // --- Registry cleanup once per scan cycle (counts every device, not only connectable ones) ---
+    if (registry.size() >= MAX_SEEN_DEVICES || ESP.getFreeHeap() < MIN_FREE_HEAP_BYTES) {
+        LOG(LOG_SYSTEM, "Clearing registry (size: " + String(registry.size())
+            + ", free heap: " + String(ESP.getFreeHeap()) + ")");
+        registry.clear();
+        ScanContext::deviceSessionMap.clear();
+    }        
+
     // ===================================================================
     //  Per-device processing loop
     // ===================================================================
@@ -1221,14 +1229,6 @@ void scanForDevices() {
                     UIContext::isSadTaskRunning, UIContext::sadTaskHandle, 4096, 3, 1);
             }
             continue;
-        }
-
-        // --- Reactive registry cleanup before allocating a new client ---
-        if (registry.size() >= MAX_SEEN_DEVICES || ESP.getFreeHeap() < MIN_FREE_HEAP_BYTES) {
-            LOG(LOG_SYSTEM, "Clearing registry (size: " + String(registry.size())
-                + ", free heap: " + String(ESP.getFreeHeap()) + ")");
-            registry.clear();
-            ScanContext::deviceSessionMap.clear();
         }
 
         // --- Create NimBLE client ---
