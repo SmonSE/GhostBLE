@@ -42,7 +42,13 @@ SoftFingerprint createAppleFingerprint(
         
     SoftFingerprint fp;
 
-    fp.manufacturerHash = 0x004C;
+    // Continuity message type (byte 2 after the company ID) separates iPhone, AirPods, AirDrop, ...
+    uint8_t contType = 0;
+    if (device->haveManufacturerData()) {
+        std::string mfg = device->getManufacturerData();
+        if (mfg.size() > 2) contType = (uint8_t)mfg[2];
+    }
+    fp.manufacturerHash = 0x004C0000u | contType;
 
     if (!localName.isEmpty()) {
         std::string name = localName.c_str();

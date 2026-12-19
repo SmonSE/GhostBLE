@@ -1183,17 +1183,6 @@ if (M5Cardputer.Keyboard.isChange()) {
   // NibBLEs speech system (idle mumbling)
   nibblesSpeechUpdate(currentTime);
 
-  // Reactive memory cleanup: clear seenDevices when heap runs low or set grows too large,
-  // rather than on a fixed timer. This avoids both premature clearing (losing dedup)
-  // and late clearing (OOM risk).
-  if (!ScanContext::seenDevices.empty() &&
-      (ScanContext::seenDevices.size() >= MAX_SEEN_DEVICES || ESP.getFreeHeap() < MIN_FREE_HEAP_BYTES)) {
-    LOG(LOG_SYSTEM, "Reactive cleanup (size: " + String(ScanContext::seenDevices.size()) +
-                    ", free heap: " + String(ESP.getFreeHeap()) + ")");
-    std::unordered_set<std::string>().swap(ScanContext::seenDevices);
-    ScanContext::deviceSessionMap.clear();
-    LOG(LOG_SYSTEM, "CLEAR SEEN DEVICES");
-  }
   // Auto-enable serial logging when USB host is connected
   static bool lastUsbState = false;
   bool usbConnected = Serial;

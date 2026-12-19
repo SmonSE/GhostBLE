@@ -37,7 +37,6 @@ extern std::atomic<bool> skipAppleGatt;        // true = Apple-Geräte nicht ver
 // ------------------------------------------------------------
 //  Gefundene Geräte
 // ------------------------------------------------------------
-extern std::unordered_set<std::string> seenDevices;   // Dedup-Set (MAC-Strings)
 extern std::map<std::string, int>      deviceSessionMap;
 extern std::atomic<int>                nextDeviceSessionId;
 
@@ -87,9 +86,5 @@ extern String      is_connectable;   // "Yes" / "No"
 // Setzt alle Zähler und temporären Listen zurück.
 // Aufrufen am Beginn jedes neuen Scan-Durchlaufs.
 void reset();
-
-// Räumt seenDevices + deviceSessionMap wenn der Heap knapp wird
-// oder die Menge zu groß ist. Gibt true zurück wenn bereinigt.
-bool reactiveCleanup(size_t maxDevices, uint32_t minFreeHeap);
 
 } // namespace ScanContext
