@@ -193,7 +193,12 @@ void setup() {
   LOG(LOG_SYSTEM, "GhostBLE starting...");
 
   UIContext::init();
-  //M5.Lcd.setRotation(1);
+  #if defined(CARDPUTER)
+    M5.Lcd.setRotation(0);
+  #else
+    M5.Lcd.setRotation(1);
+  #endif
+  
   M5.Lcd.fillScreen(0x00C4);
   delay(250);
 
