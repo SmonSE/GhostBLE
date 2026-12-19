@@ -2,9 +2,9 @@
   <img src="./logoConverter/GhostBLE_V2_banner.png" width="1000" valign="middle">
 </h1>
 
-**A BLE privacy scanner for M5Stack devices**
+**A BLE privacy scanner (and LoRa scanner) for M5Stack devices**
 
-GhostBLE discovers nearby Bluetooth Low Energy devices, analyzes their privacy posture, and flags potential security concerns. Built for security researchers, ethical hackers, and reverse engineers exploring BLE protocols, as well as tinkerers and educators interested in device fingerprinting, GATT service analysis, and wireless reconnaissance.
+GhostBLE discovers nearby Bluetooth Low Energy devices, analyzes their privacy posture, and flags potential security concerns. Built for security researchers, ethical hackers, and reverse engineers exploring BLE protocols, as well as tinkerers and educators interested in device fingerprinting, GATT service analysis, and wireless reconnaissance. On a Cardputer ADV with a LoRa cap it can also switch to a LoRa scanner mode.
 
 A friendly mascot named **NibBLEs** guides you through the scanning process on the built-in display.
 
@@ -17,8 +17,8 @@ A friendly mascot named **NibBLEs** guides you through the scanning process on t
 
 ## BLE Privacy Awareness — Do's & Don'ts
 
-BLE advertising can be read by anyone nearby — no pairing, no authentication, 
-no permission needed. GhostBLE exists to find these leaks; here's how to fix 
+BLE advertising can be read by anyone nearby — no pairing, no authentication,
+no permission needed. GhostBLE exists to find these leaks; here's how to fix
 your own.
 
 ### BLE Don'ts
@@ -54,18 +54,19 @@ most overlooked privacy leak in daily life.
 3. Power on — NibBLEs greets you on the display
 4. **Long press BtnG0** (1 second) to start scanning
 5. Watch devices appear on the display and in the logs
+6. Press **M** (Cardputer) or long press **BtnB** (M5StickS3) to open the [settings menu](#settings-menu)
 
 ---
 
 ## Supported Hardware
 
-| Device | Platform | Display | Keyboard | SD Card |
-|--------|----------|---------|----------|---------|
-| **M5Stack Cardputer ADV** | ESP32-S3 | 240×135 LCD | Yes | Yes |
-| **M5Stack Cardputer** | ESP32-S3 | 240×135 LCD | Yes | Yes |
-| **M5StickS3** | ESP32-S3 | 240×135 LCD | No (2 buttons) | No |
+| Device | Platform | Display | Keyboard | SD Card | LoRa scanner |
+|--------|----------|---------|----------|---------|--------------|
+| **M5Stack Cardputer ADV** | ESP32-S3 | 240×135 LCD | Yes | Yes | With LoRa cap |
+| **M5Stack Cardputer** | ESP32-S3 | 240×135 LCD | Yes | Yes | — |
+| **M5StickS3** | ESP32-S3 | 240×135 LCD | No (2 buttons) | External (see wiring) | — |
 
-All devices support BLE scanning, GATT connections, GPS wardriving. The Cardputer adds keyboard controls, SD card logging, XP persistence, and screenshot capture.
+All devices support BLE scanning, GATT connections and GPS wardriving. The Cardputer adds keyboard controls, SD card logging, XP persistence, and screenshot capture. The LoRa scanner needs the LoRa cap.
 
 ### 3D printed Cardputer & M5Stick S3 cases
 - [M5 Stack Cardputer ADV Hardcase LoRa Cap](https://makerworld.com/de/models/1810263)
@@ -81,10 +82,16 @@ All devices support BLE scanning, GATT connections, GPS wardriving. The Cardpute
 ### BLE Scanning & Analysis
 
 - **Passive BLE scanning** — discovers nearby devices with signal strength (RSSI) and estimated distance
+- **Scan modes** — cycle through **FOCUS / BAL / AGGR** (key `S`) to trade range against connect attempts and cycle time
+- **Research mode** — switches to active scanning (scan requests) for more aggressive fingerprinting (key `R`)
+- **Strongest first** — each scan cycle processes the devices with the best signal first, so nearby devices are not stuck behind distant ones
+- **Duplicate suppression** — a registry of seen MACs plus soft fingerprints handles devices with rotating MAC addresses
 - **Device info extraction** — retrieves names, service UUIDs, manufacturer data, appearance and TX power
-- **GATT connections** — connects to devices and reads standard BLE services (Device Info, Battery, Heart Rate, Temperature, Generic Access, Current Time, TX Power, Immediate Alert, Link Loss)
+- **GATT connections** — connects to devices and reads standard BLE services (Device Info, Battery, Heart Rate, Temperature, Generic Access, Current Time, TX Power, Immediate Alert, Link Loss). The reason for every failed connect (timeout, rejected, not connectable) is written to the log
+- **Skip Apple GATT** — optional setting that skips connecting to Apple devices (see [Settings menu](#settings-menu))
 - **Notification capture** — subscribes to notifiable characteristics and decodes live sensor data (Heart Rate, SpO2, Temperature, CSC, RSC, Glucose, Battery)
 - **Advertisement interval fingerprinting** — measures time between advertisements for passive device-class identification
+- **Apple model resolution** — maps model identifiers read via GATT (e.g. `iPhone17,3`) to marketing names
 
 ### Beacon Detection
 
@@ -99,6 +106,7 @@ All devices support BLE scanning, GATT connections, GPS wardriving. The Cardpute
 
 - **Rotating MAC detection** — flags devices using Resolvable Private Addresses (RPA)
 - **Cleartext detection** — flags devices leaking unencrypted identifiers
+- **Personal name detection** — recognizes owner names in device names ("iPhone von Anna", "Anna's iPhone", "S36 Ultra from Jens") for several languages
 - **Exposure classification** — rates devices into tiers (None, Passive, Active, Consent) with a privacy score
 - **Live sensor data streaming** — flags devices broadcasting sensor data without authentication
 
@@ -110,9 +118,13 @@ All devices support BLE scanning, GATT connections, GPS wardriving. The Cardpute
 - Builds **device fingerprints** from advertised UUIDs and GATT profiles
 - **Pairing / bonding state detection** — distinguishes open from bonded devices via ATT error codes
 
-### Find My Tracker Detection & Safety Response
+### Tracker Detection
 
-GhostBLE can detect **Apple Find My / Find My Network trackers** and add them to the **Suspicious Devices** list.
+GhostBLE detects **Apple Find My** and **Google Find My Device** trackers and adds them to the **Suspicious Devices** list.
+
+- **Apple Find My** — recognizes the Find My advertisement (including offline-finding mode) and decodes its payload. The partial public key is used as a stable identity across MAC rotation. GhostBLE cannot tell an AirTag from other Find My accessories (AirPods case, Chipolo, Pebblebee, ...), because Apple designs them to look identical in BLE advertising.
+- **Google Find My Device Network (FMDN)** — recognizes trackers such as Moto Tag, Chipolo or Novoo by their Eddystone frame (`0xFEAA`). A tracker in *unwanted tracking mode* (separated from its owner) is flagged with a higher priority.
+- **Approach detection** — the RSSI of each tracker is smoothed and compared over time. A tracker that keeps getting closer triggers an *APPROACHING — possible stalking pattern* alert with sound and speech bubble.
 
 For supported trackers, GhostBLE provides a user-controlled **Safety Response**:
 
@@ -120,19 +132,17 @@ For supported trackers, GhostBLE provides a user-controlled **Safety Response**:
 - **SOUND** — attempt to trigger the tracker's built-in sound to help locate it
 - **CANCEL** — return without interacting with the device
 
-This feature is intended for **privacy research, anti-stalking research, and locating potentially unwanted tracking devices**. The implementation is unofficial and based on publicly available research and reverse-engineering of the relevant BLE protocols. GhostBLE is not affiliated with or endorsed by Apple.
+This feature is intended for **privacy research, anti-stalking research, and locating potentially unwanted tracking devices**. The implementation is unofficial and based on publicly available research and reverse-engineering of the relevant BLE protocols. GhostBLE is not affiliated with or endorsed by Apple or Google.
 
 ### Manufacturer & Device Identification
 
-The **Manufacturer Parser** has received a major update with a significantly expanded database of Bluetooth company identifiers and manufacturer information.
+The **Manufacturer Parser** uses a large database of Bluetooth company identifiers, so scan results show meaningful names instead of generic `Unknown` entries. This improves device fingerprinting and makes logs and security analysis more useful when investigating unknown devices.
 
-GhostBLE can now identify **many more BLE devices and manufacturers**, providing more meaningful device names instead of generic `Unknown` entries.
-
-This improves device fingerprinting and makes the scan results, logs, and security analysis much more useful when investigating unknown BLE devices.
+GhostBLE decodes manufacturer data for Apple, Google, Samsung, Epson, and more, and parses **iBeacon** advertisements (UUID, major, minor, TX power, distance).
 
 ### Parsers
 
-- **Manufacturer parser** — expanded database of Bluetooth company identifiers and manufacturer information.
+- **Manufacturer parser** — expanded database of Bluetooth company identifiers and manufacturer information
 - **Member Service parser** — 100+ member service UUIDs (Section 3.11): Apple, Google, Samsung, Tesla, Xiaomi, Huawei, Garmin, Polar, Bose, Sennheiser, Medtronic, Abbott, Dexcom and more
 - **Appearance parser** — full subcategory decoding (190+ entries from Section 2.6): watches, medical devices, domestic appliances, vehicles, industrial tools, cookware and more
 - **SDO Service parser** — Section 3.10 special services: Matter (0xFFF6), Zigbee Direct (0xFFF7), ASTM Drone Remote ID (0xFFFA), Thread (0xFFFB), AirFuel (0xFFFC), FIDO U2F (0xFFFD)
@@ -142,49 +152,53 @@ This improves device fingerprinting and makes the scan results, logs, and securi
 - **Flipper Zero** — detected by known service UUIDs
 - **CatHack / Apple Juice** — BLE spam tool detection
 - **Tesla** — detected via iBeacon UUID, GATT service, and name pattern matching
+- **Meta Ray-Ban smart glasses** — detected from the advertisement and confirmed via their GATT service, with generation (Gen 1 / Gen 2) and model detection
 - **LightBlue** — app-based BLE testing tool detected by known service UUIDs
 - **Drones** — ASTM Remote ID detection via SDO service UUID 0xFFFA
 - **XiaoBiscuit** — detected by known service UUIDs
-- **Card Skimmer** - detected by known device names
+- **Card Skimmer** — detected by known device names
+- **Find My / FMDN trackers** — see [Tracker Detection](#tracker-detection)
+
+Each detection plays its own alert sound (can be switched off per category) and NibBLEs reacts with an expression and a speech bubble.
 
 ### Locate Suspicious Devices
 
-Found a Find My Tracker, skimmer, or other flagged device? GhostBLE doesn't 
+Found a Find My Tracker, skimmer, or other flagged device? GhostBLE doesn't
 just detect it — it helps you find exactly where it is.
 
-1. Open **Sus Devices** from the Main Menu to see everything GhostBLE has 
+1. Open **Sus Devices** from the Main Menu to see everything GhostBLE has
    flagged (name, MAC, signal strength, time detected).
-2. Select any entry with **ENTER** — the main scan pauses automatically, and 
+2. Select any entry with **ENTER** — the main scan pauses automatically, and
    its MAC address is handed off to **Finder Mode**.
-3. Finder Mode scans specifically for that device, showing a live radar 
-   display and an accelerating beep as you get closer — walk around and 
+3. Finder Mode scans specifically for that device, showing a live radar
+   display and an accelerating beep as you get closer — walk around and
    home in on it, no more guessing.
 
-Perfect for tracking down a hidden AirTag, a suspicious BLE module near a 
+Perfect for tracking down a hidden AirTag, a suspicious BLE module near a
 card reader, or any device you've flagged as worth a closer look.
 
 ### Card Skimmer Detection
 
-Bluetooth card skimmers are a growing threat — FICO reported a **700%+ 
-increase** in skimming incidents in a single year, and researchers using 
-BLE scanners have found dozens of hidden skimmers at gas pumps and ATMs, 
+Bluetooth card skimmers are a growing threat — FICO reported a **700%+
+increase** in skimming incidents in a single year, and researchers using
+BLE scanners have found dozens of hidden skimmers at gas pumps and ATMs,
 some undetected for months.
 
-Many of these skimmers use cheap, off-the-shelf BLE serial modules 
-(HC-05, HC-06, HM-10, etc.) to transmit stolen card data wirelessly — 
-often left with their **factory-default name**, since changing it isn't 
+Many of these skimmers use cheap, off-the-shelf BLE serial modules
+(HC-05, HC-06, HM-10, etc.) to transmit stolen card data wirelessly —
+often left with their **factory-default name**, since changing it isn't
 necessary for the skimmer to work.
 
-GhostBLE flags these generic module names as a **possible indicator**, 
-not proof. These modules are also widely used in harmless DIY/Arduino 
-projects, so a match should raise suspicion — especially near a card 
+GhostBLE flags these generic module names as a **possible indicator**,
+not proof. These modules are also widely used in harmless DIY/Arduino
+projects, so a match should raise suspicion — especially near a card
 reader or ATM — not trigger alarm on its own.
 
-**If GhostBLE flags a device near a payment terminal:** don't insert your 
-card, and report it to the location owner or authorities. Never open or 
+**If GhostBLE flags a device near a payment terminal:** don't insert your
+card, and report it to the location owner or authorities. Never open or
 tamper with the terminal yourself.
 
-### Drone Remote detection ID (ASTM F3411-22a)
+### Drone Remote ID detection (ASTM F3411-22a)
 
 When a drone broadcasting Remote ID is detected via BLE service `0xFFFA`:
 
@@ -213,17 +227,13 @@ When a drone broadcasting Remote ID is detected via BLE service `0xFFFA`:
 > since 2023. GhostBLE decodes all six ASTM F3411-22a message types: Basic ID,
 > Location, Authentication, Self-ID, System (operator GPS), and Operator ID.
 
-### Manufacturer Identification
-
-Decodes manufacturer data for Apple, Google, Samsung, Epson, and more. Also parses **iBeacon** advertisements (UUID, major, minor, TX power, distance).
-
 ### GPS & Wardriving
 
-- **Dual GPS support** — Grove UART and LoRa cap GPS (Cardputer only for LoRa)
+- **Dual GPS support** — Grove UART and LoRa cap GPS (LoRa cap on Cardputer ADV only)
 - **WiGLE CSV export** — log devices with location for mapping and analysis
 - **GeoJSON export** — RSSI heat map for direct import into QGIS or Google Maps
 
-### Start Wardriving
+#### Start Wardriving
 
 1. Power on GhostBLE
 2. Press `TAB`
@@ -232,16 +242,38 @@ Decodes manufacturer data for Apple, Google, Samsung, Epson, and more. Also pars
    - LoRa GPS
 4. Press `BtnG0` to start wardriving
 
+The GPS source can only be changed while wardriving is enabled.
+
+### LoRa Scanner
+
+With a **LoRa cap on a Cardputer ADV**, GhostBLE can switch its scanner source from BLE to **LoRa** (key `L`). The LoRa radio is driven by [RadioLib](https://github.com/jgromes/RadioLib).
+
+- **Separate mode** — BLE and LoRa scanning are exclusive. In LoRa mode the BLE-specific menu sections (connected devices, suspicious devices, device finder, privacy, BLE audio alerts and BLE log categories) are hidden.
+- **GPS from the LoRa cap** — in LoRa mode the GPS source is the LoRa cap's GPS module.
+- **Own log file** — LoRa events are written to `/GhostBLE/lora.log` (toggle **LoRaWan** in the Logging menu).
+- **No GATT logging** — the deep GATT session logger is disabled while the LoRa scanner is active.
+
 ### Logging
 
-All findings are logged to multiple channels simultaneously:
+All findings are written to per-category log files on the SD card (Cardputer, or M5StickS3 with the external reader). Serial output (115200 baud) is available for debugging and disabled in the default configuration.
 
-| Channel | Details |
-|---------|---------|
-| **Serial** | 115200 baud, structured output |
-| **SD card** | Per-category log files (Cardputer only) |
+| File | Category | Content |
+|------|----------|---------|
+| `gatt.log` | GATT | Advertised services, connect results and reasons, raw GATT data, device summaries |
+| `sniffed.log` | Sniffed | Decoded values read from connected devices, device info blocks |
+| `suspicious.log` | Target | Suspicious devices, tracker alerts |
+| `privacy.log` | Privacy | Exposure summaries |
+| `security.log` | Security | Security findings |
+| `beacon.log` | Beacon | iBeacon / Eddystone data |
+| `scan.log` | Scan | Scan cycles, filtered devices |
+| `notify.log` | Notify | Captured BLE notifications |
+| `control.log` | Control | User actions (menu toggles, wardriving) |
+| `gps.log` | GPS | GPS data |
+| `system.log` | System | Boot, memory, errors |
+| `lora.log` | LoRa | LoRa scanner events |
+| `detailed.log` | — | Deep GATT session logs (only while a session runs) |
 
-Log categories: Scan, GATT, Privacy, Security, Beacon, Control, GPS, System, Target, Notify. Each device gets a **session ID** for cross-log correlation.
+By default only **GATT**, **Suspicious** and **Sniffed** are enabled. Every category can be switched on or off in the Logging menu; the selection is stored permanently. Each device gets a **session ID** (`[#12]`) for cross-log correlation, and each file starts with a boot marker per boot.
 
 ## Device Deep-GATT-Logging
 
@@ -264,7 +296,7 @@ SD card.
 
 ### Log format
 
-Written to `/GhostBLE/detailed.log`:
+Written to `/GhostBLE/detailed.log`, **only while a session is running** (independent of the category toggles in the Logging menu):
 
 - **Baseline dump** on connect: all services/characteristics with access
   flags (`R`/`W`/`N`/`I`) and initial values.
@@ -274,6 +306,35 @@ Written to `/GhostBLE/detailed.log`:
 
 Chatty characteristics (e.g. motion sensors) are throttled to one log entry
 per 200 ms.
+
+---
+
+## Settings Menu
+
+Open the menu with **M** (Cardputer) or a long press on **BtnB** (M5StickS3). All settings are saved to flash when the menu is closed and restored on the next boot.
+
+| Section | Entry | Description |
+|---------|-------|-------------|
+| Help | Show Help | Help overlay with the key bindings |
+| File Manager | Manage Log Files | Browse and manage the files on the SD card |
+| Connected Devices | View Connected Devices | Devices GhostBLE connected to; start a deep GATT log (Cardputer) |
+| Suspicious Devices | View Sus Device List | Everything flagged so far; hand a device over to Finder Mode |
+| Device Finder | Find Device | RSSI radar for a single device |
+| Scan | Research Mode | Active scanning for more aggressive fingerprinting |
+| Scan | Skip Apple GATT | Do not connect to Apple devices (default: off) |
+| Privacy | Stealth Mode | Applied after a reboot |
+| Wardrive | Wardriving, GPS Source | Wardriving on/off and Grove GPS selection |
+| LoRa Scanner | Lora Scanner, GPS Source | Replaces the Wardrive section in LoRa mode (GPS source: LoRa cap) |
+| Audio Alerts | Audio + Suspicious, Flock camera, Drone, Flipper Zero | Master switch and per-category alert sounds |
+| Alerts Volume | Volume | Volume of the alert sounds |
+| Display | Display Sleep (M5StickS3), Brightness | Backlight handling |
+| Logging | Raw GATT Data, Privacy, Security, Beacon, Sniffed Data, Suspicious (LoRaWan in LoRa mode) | Log categories written to the SD card |
+
+**About Skip Apple GATT:** Apple devices rotate their MAC address and rarely expose useful data over GATT, but a connection attempt can block the scanner for seconds. With the option enabled, GhostBLE does not connect to them. Find My detection is based on the advertisement only and keeps working. Model names such as *iPhone 16* can only be resolved when GhostBLE connects, so leave the option off if you want them.
+
+---
+
+## Gamification
 
 ### XP System
 
@@ -289,6 +350,8 @@ GhostBLE gamifies the scanning process with experience points:
 | Suspicious device found | +2.0 |
 | Known characteristic decoded | +2.5 |
 | iBeacon parsed | +3.0 |
+| Find My / Google Find My tracker detected | +3.0 (+5.0 offline-finding / unwanted tracking) |
+| Meta Ray-Ban glasses | +5.0 (+10.0 with GATT confirmation) |
 
 XP is persisted to the SD card (Cardputer) and shown on the display with level progression.
 
@@ -297,8 +360,8 @@ XP is persisted to the SD card (Cardputer) and shown on the display with level p
 NibBLEs is the on-screen mascot with context-sensitive expressions and speech bubbles:
 
 - **Expressions** — happy, sad, angry, glasses (detective), thug life, sleeping, hearts, and more
-- **Speech bubbles** — context-aware messages for idle, scan start, wardriving, suspicious finds, and level-ups
-- **Screenshot capture** — press ENTER on Cardputer to save the current display to SD
+- **Speech bubbles** — context-aware messages for idle, scan start, wardriving, suspicious finds, and level-ups; a suspicious find makes NibBLEs angry and swear in comic style
+- **Screenshot capture** — press `I` on the Cardputer to save the current display to SD
 
 ---
 
@@ -314,11 +377,11 @@ NibBLEs is the on-screen mascot with context-sensitive expressions and speech bu
 | **D** | Display sleep / wakeup |
 | **F** | BLE device finder |
 | **I** | Image / screenshot |
-| **L** | LoRaWan Scanner |
+| **L** | Switch to the LoRa scanner (LoRa cap required) |
 | **M** | Main Menu with all settings |
 | **P** | Pointer in log file |
 | **R** | Research mode |
-| **S** | Scan mode |
+| **S** | Scan mode (FOCUS / BAL / AGGR) |
 
 ### M5StickS3 (Buttons)
 
@@ -331,7 +394,7 @@ NibBLEs is the on-screen mascot with context-sensitive expressions and speech bu
 
 ### M5StickS3 — External SD Card Wiring
 
-The M5StickS3 has no built-in SD slot, so an external SPI Micro SD reader 
+The M5StickS3 has no built-in SD slot, so an external SPI Micro SD reader
 module is wired directly to the available GPIOs.
 
 | SD Reader Pin | M5StickS3 GPIO | Define             |
@@ -350,8 +413,8 @@ module is wired directly to the available GPIOs.
 #define SD_MISO_PIN  4   // G4
 ```
 
-> ⚠️ These GPIOs are shared with other peripherals on some board revisions 
-> (e.g. LoRa module). GhostBLE deselects the LoRa chip select pin before 
+> ⚠️ These GPIOs are shared with other peripherals on some board revisions
+> (e.g. LoRa module). GhostBLE deselects the LoRa chip select pin before
 > initializing the SD card to free the shared SPI bus — see `setup()`.
 
 ---
@@ -362,13 +425,18 @@ GhostBLE uses a layered architecture with namespaced context objects replacing g
 
 ```
 src/app/context/
-├── scan_context.*      # BLE scan state, device dedup, counters (thread-safe atomics)
-├── ui_context.*        # NibBLEs animations, display state, FreeRTOS task handles
-├── network_context.*   # WiFi/WebSocket, wardriving, GPS, WiGLE logger
-└── device_context.*    # DeviceConfig, XPManager, beacon counters
+├── scan_context.*       # BLE scan state, device dedup, counters, scanner source (thread-safe atomics)
+├── ui_context.*         # NibBLEs animations, display state, FreeRTOS task handles
+├── network_context.*    # Wardriving, GPS, WiGLE logger, display sleep
+├── device_context.*     # DeviceConfig, XPManager, beacon counters
+├── connected_device_context.*  # Connected devices list and GATT session state
+├── sus_log_context.*    # Suspicious device list
+└── device_finder.*      # Finder mode (RSSI radar)
 ```
 
-Threading model: BLE scanning runs on Core 1 via FreeRTOS. Variables shared between cores use `std::atomic<>`. UI and network operations run on Core 0 (Arduino loop).
+Threading model: BLE scanning runs on Core 1 via FreeRTOS. Variables shared between cores use `std::atomic<>`. UI and network operations run on Core 0 (Arduino loop). Expression animations run as short-lived FreeRTOS tasks.
+
+Logging goes through a single logger (`infrastructure/logging`) that owns all SD access with one mutex. The deep GATT logger is only a session recorder on top of it.
 
 ---
 
@@ -377,15 +445,17 @@ Threading model: BLE scanning runs on Core 1 via FreeRTOS. Variables shared betw
 ### PlatformIO (Recommended)
 
 ```bash
-# Cardputer
-pio run -e ghostble -t upload
+# Cardputer / Cardputer ADV
+pio run -e ghostble_cardputer -t upload
 
 # M5StickS3
-pio run -e ghostble-sticks3 -t upload
+pio run -e ghostble_sticks3 -t upload
 
 # Run unit tests (native / Google Test)
 pio test -e native -v
 ```
+
+Both firmware environments use the `pioarduino` ESP32 platform and set `-DCONFIG_BT_NIMBLE_EXT_ADV=1`. The flag enables the extended advertising API of NimBLE, which GhostBLE needs for PHY information (`setPhy`, `isLegacyAdvertisement`). Newer NimBLE-Arduino releases may change this API. If a build fails after a library update, pin `h2zero/NimBLE-Arduino` to a known-good version in `platformio.ini`.
 
 ### Arduino IDE
 
@@ -395,7 +465,10 @@ pio test -e native -v
    - `M5Cardputer` / `M5Unified` — hardware abstraction
    - `NimBLE-Arduino` — BLE stack
    - `TinyGPSPlus` — GPS parsing
+   - `RadioLib` — LoRa radio (Cardputer ADV with LoRa cap)
 4. Open `GhostBLE.ino`, compile, and upload
+
+PlatformIO is recommended, because the required build flags are part of `platformio.ini`.
 
 ---
 
@@ -478,6 +551,16 @@ pio test -e native -v
    Distance: ~1.00 m
    RSSI:     -69 dBm
 ```
+### Failed connect with reason
+```
+[#46] Device info (no GATT)
+      Address:a0:28:84:c9:2b:0b
+      Name:   
+      Manuf.: Garmin International, Inc.
+      Reason: Connect failed after 3001 ms, err=13
+      Distance: ~19.78 m
+      RSSI:     -94 dBm
+```
 ---
 
 ## Project Structure
@@ -486,27 +569,39 @@ pio test -e native -v
 GhostBLE/
 ├── src/
 │   ├── app/
-│   │   ├── context/         # Scan, UI, Network, Device context
+│   │   ├── context/         # Scan, UI, Network, Device, Connected-device context
+│   │   ├── features/        # Feature modules (e.g. Meta glasses detection)
 │   │   ├── gamification/    # XP system
 │   │   └── interaction/
 │   ├── assets/              # NibBLEs sprite assets
-│   ├── config/              # App, detection, signal config
+│   ├── config/              # App, detection, scan, menu settings
 │   ├── core/
 │   │   ├── analyzer/        # Exposure, security, privacy analyzers
 │   │   ├── detection/       # Known device detection
+│   │   ├── findmy/          # Apple Find My payload parser and tracker book
 │   │   ├── fingerprint/     # Device fingerprinting
 │   │   ├── models/          # DeviceInfo, ExposureResult
-│   │   └── parsing/         # Appearance, service, SDO, Eddystone parsers
+│   │   ├── parsing/         # Appearance, service, SDO, Eddystone, FMDN parsers
+│   │   ├── rssi/            # RSSI smoothing, distance estimate, approach detection
+│   │   └── security/        # GATT fingerprint, security checks
 │   ├── infrastructure/
-│   │   ├── ble/             # Scanner, GATT handlers, Eddystone
+│   │   ├── audio/           # Alert sounds
+│   │   ├── ble/             # Scanner, GATT handlers, GATT session logger
 │   │   ├── gps/             # GPS manager
 │   │   ├── logging/         # Multi-target logger
+│   │   ├── lora/            # LoRa scanner (RadioLib)
 │   │   ├── platform/        # Hardware abstraction
 │   │   └── wardriving/      # WiGLE logger
 │   └── ui/
+│       ├── conview/         # Connected devices and GATT console views
 │       ├── expression/      # NibBLEs animations
+│       ├── filemanager/     # SD card file manager
+│       ├── finder/          # Device finder and approach views
 │       ├── icons/           # Status icons
-│       └── overlay/         # Draw helpers
+│       ├── menu/            # Settings menu
+│       ├── overlay/         # Draw helpers
+│       ├── susview/         # Suspicious devices view
+│       └── tasks/           # Expression tasks
 ├── test/
 │   ├── mocks/               # Arduino stubs for native builds
 │   └── test_exposure/       # Google Test suite for exposure analyzer

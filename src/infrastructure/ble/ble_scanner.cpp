@@ -423,6 +423,7 @@ static bool parseDeviceInfo(
         if (mfg.size() >= 2) {
             manufacturerId   = (uint8_t)mfg[1] << 8 | (uint8_t)mfg[0];
             manufacturerName = getManufacturerName(manufacturerId);
+            if (manufacturerId == 0xFFFF) manufacturerName = "Unknown (0xFFFF)";
         }
 
         DeviceContext::xpManager.awardXP(2.0f);  // +2.0 XP: manufacturer data decoded
@@ -876,6 +877,12 @@ static bool connectAndReadGATT(
             }
 
             if (!rawValue.empty() && StringUtils::isPrintableText(rawValue)) {
+
+                if (localName.isEmpty() && charUuid == "0x2a00") {
+                    localName = rawValue.c_str();
+                    dev.name  = rawValue;
+                }
+
                 dev.gattHasName = true;
                 ScanContext::nameList.push_back(rawValue);
 
@@ -1241,7 +1248,8 @@ void scanForDevices() {
                 LOG(LOG_SYSTEM, "Failed to create BLE client — skipping device.");
                 continue;
             }
-            pClient->setConnectTimeout(3 * 1000);
+            // pClient->setConnectTimeout(3 * 1000);
+            pClient->setConnectTimeout(currentRSSI < -85 ? 2500 : 3000);
             vTaskDelay(pdMS_TO_TICKS(200));
         }
 
@@ -1473,7 +1481,9 @@ void scanForDevices() {
                 delay(500);
             } else {
                 // Connected but attribute discovery failed (device likely rejected)
-                LOG(LOG_GATT, devTag + "Connected but attribute discovery failed: " + address);
+                LOG(LOG_GATT, devTag + "Connected but attribute discovery failed: " + address
+                + " (still connected: " + String(pClient->isConnected() ? "yes" : "no") + ")");
+
             }
         } else {
           // ---------------------------------------------------------------
@@ -1545,6 +1555,7 @@ void scanForDevices() {
                       manufacturerId   = (uint8_t)mfg[1] << 8 | (uint8_t)mfg[0];
                   }
                   manufacturerName = getManufacturerName(manufacturerId);
+                  if (manufacturerId == 0xFFFF) manufacturerName = "Unknown (0xFFFF)";
                   DeviceContext::xpManager.awardXP(2.0f);
 
                   LOG(LOG_GATT, devTag + "Manufacturer: " + manufacturerName.c_str() + "(" + manufacturerId + ")");
@@ -1618,8 +1629,8 @@ void scanForDevices() {
             if (pClient->isConnected()) pClient->disconnect();
             NimBLEDevice::deleteClient(pClient);
             pClient = nullptr;
+            delay(connected ? 300 : 0);   // delay only after real connection
         }
-        delay(500);
     }   // end per-device loop
 
     // =======================================================================
