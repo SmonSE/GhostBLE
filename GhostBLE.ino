@@ -1201,23 +1201,27 @@ if (M5Cardputer.Keyboard.isChange()) {
 void onLongPress() {
   ScanContext::bleScanEnabled = !ScanContext::bleScanEnabled;
 
+  // true if any full-screen view is open and owns the display
+  const bool viewOpen = MenuController::isOpen() || SusDeviceView::isOpen() ||
+                        FileManagerView::isOpen() || FinderListView::isOpen() ||
+                        ApproachView::isOpen() || ConnectedDeviceView::isOpen() ||
+                        GattConsoleView::isOpen();
+
   if (ScanContext::bleScanEnabled) {
-    LOG(LOG_CONTROL,"BLE Scan ENABLED");
-    if(!MenuController::isOpen() || !SusDeviceView::isOpen() || !FileManagerView::isOpen() || !FinderListView::isOpen() || !ApproachView::isOpen() || !ConnectedDeviceView::isOpen() || !GattConsoleView::isOpen() ) {
-          drawComposite(nibblesFront, NIBBLESFRONT_WIDTH, 5, 0,
-                  nibblesThugLife, NIBBLESTHUGLIFE_WIDTH, NIBBLESTHUGLIFE_HEIGHT, 80, 52);
+    LOG(LOG_CONTROL, "BLE Scan ENABLED");
+    if (!viewOpen) {
+      drawComposite(nibblesFront, NIBBLESFRONT_WIDTH, 5, 0,
+                    nibblesThugLife, NIBBLESTHUGLIFE_WIDTH, NIBBLESTHUGLIFE_HEIGHT, 80, 52);
     }
-    
+
     delay(500);
     logNewBoot();
     delay(50);
-    //GattLogger::logBootMarker();
-    //delay(500);
     showFindingCounter(ScanContext::targetConnects, ScanContext::susDevice, ScanContext::allSpottedDevice);
   }
   else {
-    LOG(LOG_CONTROL,"BLE Scan DISABLED");
-    if(!MenuController::isOpen() || !SusDeviceView::isOpen() || !FileManagerView::isOpen() || !FinderListView::isOpen() || !ApproachView::isOpen() || !ConnectedDeviceView::isOpen() || !GattConsoleView::isOpen() ) {
+    LOG(LOG_CONTROL, "BLE Scan DISABLED");
+    if (!viewOpen) {
       drawComposite(nibblesFront, NIBBLESFRONT_WIDTH, 5, 0,
                     nibblesSad, NIBBLESSAD_WIDTH, NIBBLESSAD_HEIGHT, 83, 56);
     }

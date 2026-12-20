@@ -1,4 +1,5 @@
 #include "device_registry.h"
+#include <Arduino.h>   // millis()
 
 // "aa:bb:cc:dd:ee:ff" -> 48-bit number (no heap allocation per entry)
 static uint64_t macToKey(const std::string& s) {
@@ -14,11 +15,31 @@ static uint64_t macToKey(const std::string& s) {
 }
 
 bool DeviceRegistry::isNewDevice(const std::string& addr) {
-    return seenDevices.insert(macToKey(addr)).second;   // true = newly inserted
+    const uint32_t now = millis();
+    auto res = seenDevices.emplace(macToKey(addr), now);
+    if (res.second) return true;                        // first sighting
+    const bool expired = (now - res.first->second) > DEVICE_TTL_MS;
+    res.first->second = now;                            // refresh "last seen"
+    return expired;                                     // gone for a long time = new again
 }
 
 bool DeviceRegistry::isNewFingerprint(const SoftFingerprint& fp) {
-    return seenFingerprints.insert(fp).second;
+    const uint32_t now = millis();
+    auto res = seenFingerprints.emplace(fp, now);
+    if (res.second) return true;
+    const bool expired = (now - res.first->second) > FINGERPRINT_TTL_MS;
+    res.first->second = now;
+    return expired;
+}
+
+void DeviceRegistry::prune() {
+    const uint32_t now = millis();
+    for (auto it = seenDevices.begin(); it != seenDevices.end(); ) {
+        if (now - it->second > DEVICE_TTL_MS) it = seenDevices.erase(it); else ++it;
+    }
+    for (auto it = seenFingerprints.begin(); it != seenFingerprints.end(); ) {
+        if (now - it->second > FINGERPRINT_TTL_MS) it = seenFingerprints.erase(it); else ++it;
+    }
 }
 
 size_t DeviceRegistry::size() const { return seenDevices.size(); }
