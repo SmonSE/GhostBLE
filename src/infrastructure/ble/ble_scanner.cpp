@@ -338,7 +338,13 @@ static bool parseDeviceInfo(
     address                    = ScanContext::addrStr.c_str();
     localName                  = device->haveName() ? String(device->getName().c_str()) : "";
     ScanContext::rssi.store(device->getRSSI());
-    ScanContext::is_connectable = device->isConnectable();
+
+    // Legacy advertising: only ADV_IND (type 0) accepts connections.
+    // Types 2 and 3 are beacons, they would only run into the connect timeout.
+    const uint8_t advType = device->getAdvType();
+    ScanContext::is_connectable = device->isLegacyAdvertisement()
+                                ? (advType == 0)
+                                : device->isConnectable();
 
     // --- Guard: ignore devices below RSSI threshold ---
     if (ScanContext::rssi.load() <= RSSI_IGNORE_THRESHOLD) {
@@ -1101,14 +1107,17 @@ void scanForDevices() {
             [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
                 return a.first > b.first;          // strongest first
             });
-
-    // --- Registry cleanup once per scan cycle (counts every device, not only connectable ones) ---
+    
+    // --- Registry maintenance once per scan cycle ---
+    registry.prune();
     if (registry.size() >= MAX_SEEN_DEVICES || ESP.getFreeHeap() < MIN_FREE_HEAP_BYTES) {
-        LOG(LOG_SYSTEM, "Clearing registry (size: " + String(registry.size())
-            + ", free heap: " + String(ESP.getFreeHeap()) + ")");
+        LOG(LOG_SYSTEM, "Registry still too large after prune, clearing (size: "
+            + String(registry.size()) + ", free heap: " + String(ESP.getFreeHeap()) + ")");
         registry.clear();
-        ScanContext::deviceSessionMap.clear();
-    }        
+    }
+    if (ScanContext::deviceSessionMap.size() > MAX_SEEN_DEVICES) {
+        ScanContext::deviceSessionMap.clear();   // also bounded, IDs are re-assigned afterwards
+    }
 
     // ===================================================================
     //  Per-device processing loop
@@ -1582,12 +1591,18 @@ void scanForDevices() {
               extractUUIDs(payload);
           }
 
-          // --- Log full device info even without GATT connection ---
           String indent = StringUtils::indentFromTag(devTag);
+
+          String reason = skipConnect                  ? "Apple device (GATT skipped)"
+                      : !ScanContext::is_connectable ? "Not connectable (ADV type " + String(device->getAdvType()) + ")"
+                      :                                "Connect failed (see log above)";
+
           String infoLog = devTag + "Device info (no GATT)\n"
               + indent + "Address:" + address + "\n"
               + indent + "Name:   " + localName + "\n"
-              + indent + "Manuf.: " + manufacturerName;
+              + indent + "Manuf.: " + manufacturerName + "\n"
+              + indent + "Reason: " + reason;
+  
 
           float distance = rssiTracker.estimateDistance(ScanContext::addrStr);
           infoLog += "\n" + indent + "Distance: ~" + String(distance, 2) + " m"
