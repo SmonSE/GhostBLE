@@ -50,8 +50,9 @@ NimBLEClient*  pClient = nullptr;
 // Per-device: speech bubble already shown by the advertisement check,
 // so the GATT check doesn't show it a second time.
 // ---------------------------------------------------------------------------
-static std::atomic<bool>  biscuitAnnounced{false};
-static std::atomic<bool>  teslaAnnounced{false};
+static std::atomic<bool> biscuitAnnounced{false};
+static std::atomic<bool> teslaAnnounced{false};
+static std::atomic<bool> metaCounted{false};   // per device: Meta glasses already counted
 
 // ---------------------------------------------------------------------------
 //  Heart animation task flag.
@@ -454,27 +455,6 @@ static bool parseDeviceInfo(
         }*/
         
         // ============================================================
-        // META RAY-BAN DETECTION
-        // ============================================================
-        uint8_t metaConfidence = MetaGlasses::detectMetaGlasses(
-            device, localName, manufacturerId);
-        
-        if (metaConfidence > 0) {
-            MetaGlasses::processMetaGlasses(
-                device, devTag, address.c_str(), localName, manufacturerId);
-            
-            // Mark as high-value target if confident
-            if (MetaGlasses::isHighValueTarget(metaConfidence)) {
-                isSecurityOrTrackingDevice = true;
-                ScanContext::susDevice++;
-                DeviceContext::xpManager.awardXP(5.0f);  // +5 XP for Meta glasses
-                
-                // Show speech bubble
-                nibblesSpeechShowCustom("Meta Glasses!");
-            }
-        }
-        
-        // ============================================================
         // APPLE FIND MY TRACKER DETECTION
         // ============================================================
         bool isOfflineFinding = false;
@@ -559,6 +539,24 @@ static bool parseDeviceInfo(
 
         if (manufacturerName.isEmpty()) {
             isUnknownManufacturer = true;
+        }
+    }
+
+    // ============================================================
+    // META RAY-BAN DETECTION (independent of manufacturer data)
+    // ============================================================
+    uint8_t metaConfidence = MetaGlasses::detectMetaGlasses(device, localName, manufacturerId);
+    if (metaConfidence > 0) {
+        MetaGlasses::processMetaGlasses(device, devTag, address.c_str(), localName, manufacturerId);
+        if (MetaGlasses::isHighValueTarget(metaConfidence)) {
+            isSecurityOrTrackingDevice = true;
+            if (!metaCounted.exchange(true)) {
+                ScanContext::susDevice++;
+                DeviceContext::xpManager.awardXP(5.0f);
+                SusLog::add("Meta Ray-Ban Glasses", ScanContext::addrStr.c_str(),
+                            (int8_t)ScanContext::rssi.load());   // optional, see below
+                nibblesSpeechShowCustom("Meta Glasses!");
+            }
         }
     }
 
@@ -710,6 +708,16 @@ static bool parseDeviceInfo(
             }
         }
         LOG(LOG_GATT, sdLog);
+    }
+
+    String advLabel;
+    if (isTargetAdvertisement(device, localName, address, manufacturerId, advLabel)) {
+        ScanContext::targetFound = true;
+        ScanContext::susDevice++;
+        DeviceContext::xpManager.awardXP(2.0f);
+        SusLog::add(advLabel.c_str(), address.c_str(), (int8_t)ScanContext::rssi.load());
+        AudioAlerts::playAdvertisementTargetAlert();
+        isSecurityOrTrackingDevice = true;
     }
 
     return true;
@@ -899,8 +907,7 @@ static bool connectAndReadGATT(
                 dev.gattHasName = true;
                 ScanContext::nameList.push_back(rawValue);
 
-                bool alreadyDumped = !GATTServiceRegistry::getLastResult(serviceUuid).isEmpty();
-
+                //bool alreadyDumped = !GATTServiceRegistry::getLastResult(serviceUuid).isEmpty();
                 //if (!alreadyDumped) {
                 //    LOG(LOG_SNIFFED, devTag + "ASCII: " + String(rawValue.c_str()));
                 //}
@@ -959,7 +966,7 @@ static bool connectAndReadGATT(
         biscuitAnnounced = true;
     }
 
-    if (isFlipper) {
+    if (isFlipper && !ScanContext::targetFound) {
         nibblesSpeechShowCustom(flipperMsgs[random(FLIPPER_MSG_COUNT)]);
     }
 
@@ -974,7 +981,7 @@ static bool connectAndReadGATT(
     }
 
     // --- Erst NACH vollständiger Iteration über ALLE Services reagieren ---
-    if (targetWasFound) {
+    if (targetWasFound && !ScanContext::targetFound) {
         ScanContext::targetFound = true;
         ScanContext::susDevice++;
         DeviceContext::xpManager.awardXP(2.0f);  // +2.0 XP: suspicious device found
@@ -1054,10 +1061,6 @@ void scanForDevices() {
     uint16_t   manufacturerId   = 0;
     String     manufacturerName = "Unknown";
 
-    ScanContext::targetFound = false;
-    biscuitAnnounced = false;
-    teslaAnnounced   = false;
-
     // ============================================================
     // OPTIONAL: Reset statistics
     // ============================================================
@@ -1133,6 +1136,9 @@ void scanForDevices() {
 
         // Reset per-device state
         ScanContext::targetFound = false;
+        biscuitAnnounced = false;
+        teslaAnnounced   = false;
+        metaCounted      = false;
 
         dev = {};
         displayName.clear();
@@ -1156,6 +1162,14 @@ void scanForDevices() {
                              isUnknownManufacturer, isSecurityOrTrackingDevice,
                              proprietary, devSessionId)) {
             continue;
+        }
+
+        if (ScanContext::targetFound) {                 // set by isTargetAdvertisement()
+            vTaskDelay(pdMS_TO_TICKS(2000));            // let the alert sound play
+            if (!UIContext::isAngryTaskRunning.load()) {
+                UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
+                    UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
+            }
         }
 
         String devTag = "[#" + String(devSessionId) + "] ";
@@ -1218,7 +1232,9 @@ void scanForDevices() {
         // --- Xiao Biscuit detection via GATT service UUID ---
         if (isXiaoBiscuitDevice(localName, "")) {
             LOG(LOG_TARGET, devTag + "Xiao Biscuit detected: " + localName);
-            nibblesSpeechShowCustom(biscuitMsgs[random(BISCUIT_MSG_COUNT)]);
+            if (!ScanContext::targetFound) {            // the angry face already covers it
+                nibblesSpeechShowCustom(biscuitMsgs[random(BISCUIT_MSG_COUNT)]);
+            }
             biscuitAnnounced = true;
         }
 
@@ -1230,7 +1246,7 @@ void scanForDevices() {
         int  currentRSSI   = ScanContext::rssi.load();
         bool shouldConnect = (currentRSSI >= RSSI_CONNECT_THRESHOLD);
 
-        if (!shouldConnect) {
+        if (!shouldConnect && !ScanContext::targetFound) {
             LOG(LOG_SCAN, devTag + "Weak signal — scan only, no connect: "
                 + String(currentRSSI) + " dBm");
 
@@ -1240,7 +1256,7 @@ void scanForDevices() {
             handleExposureResult(exposure, manufacturerName, devTag);
 
             //  Ui expression task for sad face if display is enabled
-            if (!UIContext::isAngryTaskRunning.load()) {
+            if (!UIContext::isAngryTaskRunning.load() && !ScanContext::targetFound) {
                 UIExpressionTasks::showIfNotRunning(showSadExpressionTask, "SadFace",
                     UIContext::isSadTaskRunning, UIContext::sadTaskHandle, 4096, 3, 1);
             }
@@ -1322,15 +1338,17 @@ void scanForDevices() {
                     LOG(LOG_TARGET, devTag + "   Generation: " + generation);
                     LOG(LOG_TARGET, devTag + "   Model: " + model);
                     
-                    // Mark as suspicious target
                     ScanContext::targetFound = true;
-                    ScanContext::susDevice++;
-                    DeviceContext::xpManager.awardXP(10.0f);
-                    delay(500);
-
-                    // Play alert and show speech bubble
-                    AudioAlerts::playMetaGlassesAlert();
-                    nibblesSpeechShowCustom("Recording?");
+                    if (!metaCounted.exchange(true)) {
+                        // advertisement stage did not flag it (e.g. name-only match), count now
+                        ScanContext::susDevice++;
+                        SusLog::add("Meta Ray-Ban Glasses", ScanContext::addrStr.c_str(),
+                                    (int8_t)ScanContext::rssi.load());   // optional
+                        DeviceContext::xpManager.awardXP(10.0f);
+                    } else {
+                        DeviceContext::xpManager.awardXP(5.0f);          // confirmation bonus
+                    }
+                    delay(100);
                     
                     // Ui expression task for angry face if display is enabled
                     if (!UIContext::isAngryTaskRunning.load()) {
@@ -1339,6 +1357,10 @@ void scanForDevices() {
                     }
                                         
                     vTaskDelay(pdMS_TO_TICKS(3000));
+
+                    // Play alert and show speech bubble
+                    AudioAlerts::playMetaGlassesAlert();
+                    nibblesSpeechShowCustom("Recording?");
                 }
 
                 // --- Apple model resolution ---
@@ -1454,8 +1476,8 @@ void scanForDevices() {
                         secLog += "\n   Fingerprint: " + String(secResult.deviceFingerprint.c_str());
                     }
                     LOG(LOG_SECURITY, secLog);
-                } else if (ScanContext::is_connectable) {
-                    LOG(LOG_SECURITY, devTag + "Security: connection failed, unable to verify");
+                } else if (secResult.totalCharCount == 0) {
+                    LOG(LOG_SECURITY, devTag + "Security: no characteristics found, unable to verify");
                 } else {
                     LOG(LOG_SECURITY, devTag + "Security: no issues found (" +
                         String(secResult.totalCharCount) + " characteristics checked)");
@@ -1537,30 +1559,6 @@ void scanForDevices() {
                 String serviceName = getServiceName(uuidStr);
 
                 LOG(LOG_GATT, devTag + "Service-UUID: " + uuidStr + " (" + serviceName + ")");
-
-                // --- Known / suspicious target detection (advertisement-based) ---
-                // Note: deviceInfoService are empty here since we didn't connect
-                String targetLabel;
-                if (isTargetDevice(localName.c_str(), address.c_str(), uuidStr.c_str(), "", targetLabel)) {
-                    ScanContext::targetFound = true;
-                    ScanContext::susDevice++;
-                    DeviceContext::xpManager.awardXP(2.0f);  // +2.0 XP: suspicious device found
-                    delay(500);
-
-                    SusLog::add(targetLabel.c_str(), address.c_str(), (int8_t)ScanContext::rssi.load());
-
-                    // Play alert and show speech bubble for advertisement-based target detection
-                    AudioAlerts::playAdvertisementTargetAlert();
-
-                    //nibblesSpeechShow(SpeechContext::SUSPICIOUS);
-                    vTaskDelay(pdMS_TO_TICKS(2000));
-
-                    // Ui expression task for angry face
-                    if (!UIContext::isAngryTaskRunning.load()) {
-                        UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
-                            UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
-                    }     
-                }
               }
 
               // Manufacturer

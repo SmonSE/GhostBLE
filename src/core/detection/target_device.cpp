@@ -1,103 +1,76 @@
 #include "target_device.h"
+#include <NimBLEDevice.h>
 #include "app/context/globals.h"
 #include "config/detection_config.h"
 #include "infrastructure/logging/logger.h"
 
-bool isTargetDevice(String name, String address, String serviceUuid, String deviceInfoService, String& outLabel) {
+// ===========================================================================
+//  Helpers
+// ===========================================================================
 
-  outLabel = "";
+// Normalizes a UUID string to lowercase. 16-bit UUIDs ("0x3081" or the
+// 128-bit Bluetooth base form) become 4 hex digits ("3081").
+// Everything else is returned lowercase and otherwise unchanged.
+static String shortUuid(String u) {
+  u.toLowerCase();
+  if (u.startsWith("0x")) return u.substring(2);
+  if (u.length() == 36 && u.startsWith("0000") &&
+      u.endsWith("-0000-1000-8000-00805f9b34fb")) {
+    return u.substring(4, 8);
+  }
+  return u;
+}
+
+// Case-insensitive comparison of a UUID with a constant from detection_config.h
+static bool uuidEq(const String& a, String b) {
+  String x = a;
+  x.toLowerCase();
+  b.toLowerCase();
+  return x == b;
+}
+
+static String trimmed(String s) {
+  s.trim();
+  return s;
+}
+
+// ===========================================================================
+//  Matchers. Order in isTargetDevice(): specific signatures first,
+//  generic ESP32 names last, so a specific signature is never shadowed.
+// ===========================================================================
+
+// Specific signatures that need only a name or an address
+static bool matchByName(const String& name, const String& address, String& outLabel) {
 
   if (name == "ChameleonUltra" || name == "ChameleonLite") {
     outLabel = "Chameleon RFID Tool";
-    LOG(LOG_TARGET, devTag + "Chameleon RFID research device detected" + name);
+    LOG(LOG_TARGET, devTag + "Chameleon RFID research device detected: " + name);
     return true;
   }
 
-  if ((name == "esp32" || name == "ESP32" || name == "n/a" || name == "<no name>" || name == "Keyboard_a0" || name == "Keyboard_e9" || name == "BruceNet")) {
-    outLabel = "ESP32 Hardware";
-    LOG(LOG_TARGET, devTag + "Device with ESP32 Hardware detected" + name);
-    return true;
-  }
-
-  if ((deviceInfoService == "esp32" || deviceInfoService == "n/a" || deviceInfoService == "<no name>" || deviceInfoService == "Keyboard_a0" || deviceInfoService == "Keyboard_e9" || deviceInfoService == "BruceNet")) {
-    outLabel = "ESP32 Hardware";
-    LOG(LOG_TARGET, devTag + "Device with ESP32 Hardware detected" + name);
-    return true;
-  }
-
-  // LIGHTBLUE APP UUIDs
-  if (serviceUuid == LIGHTBLUE_APP_SERVICE_UUID) {
-    outLabel = "LIGHT BLUE APP";
-    LOG(LOG_TARGET, devTag + "Device with LIGHT BLUE APP detected");
-    return true;
-  }
-
-  // CATHACK-Signatur
-  if (serviceUuid == CATHACK_SERVICE_UUID_3 &&
-      (name == "esp32" || name == "n/a" || name == "<no name>" || name == "Keyboard_a0")) {
-    outLabel = "CATHACK Firmware";
-    LOG(LOG_TARGET, devTag + "Device with CATHACK Firmware detected" + name);
-    return true;
-  }
-
-  // FLIPPER ZERO UUIDs
-  String uuid = serviceUuid;
-  uuid.toLowerCase();
-
-  // Normalize to 16-bit UUID
-  if (uuid.length() == 4) {
-  // already short → do nothing
-  } else if (uuid.length() >= 8) {
-      uuid = uuid.substring(4, 8);
-  }
-
-  if (uuid == "0x3081") {
-      outLabel = "FLIPPER ZERO (Black)";
-      LOG(LOG_TARGET, devTag + "FLIPPER ZERO detected (Black)");
-      return true;
-  }
-  if (uuid == "0x3082") {
-      outLabel = "FLIPPER ZERO (White)";
-      LOG(LOG_TARGET, devTag + "FLIPPER ZERO detected (White)");
-      return true;
-  }
-  if (uuid == "0x3083") {
-      outLabel = "FLIPPER ZERO (Transparent)";
-      LOG(LOG_TARGET, devTag + "FLIPPER ZERO detected (Transparent)");
-      return true;
-  }
-
-  // XIAO BISCUIT
-  String uuidLower = serviceUuid;
-  uuidLower.toLowerCase();
-  if (uuidLower == XIAO_BISCUIT_SERVICE_UUID || uuidLower == XIAO_BISCUIT_SERVICE_UUID_2) {
-    outLabel = "XIAO BISCUIT";
-    LOG(LOG_TARGET, devTag + "XIAO BISCUIT detected (service UUID match)");
-    return true;
-  }
   if (name == "Xiao Biscuit") {
     outLabel = "XIAO BISCUIT";
     LOG(LOG_TARGET, devTag + "XIAO BISCUIT detected (name match)");
     return true;
   }
 
-  // NibbLEs detection
   if (name == "NibBLEs") {
     outLabel = "Found NibBLEs device";
     LOG(LOG_TARGET, devTag + "Found NibBLEs device (name match)");
     return true;
   }
 
-  // Looki Ai Wearable detection
+  // Looki AI wearable
   String nameLower = name;
   nameLower.toLowerCase();
-
   if (nameLower.indexOf("looki") >= 0) {
-      outLabel = "Looki L1 AI Wearable";
-      LOG(LOG_TARGET, devTag + "Looki L1 detected: " + name);
-      return true;
+    outLabel = "Looki L1 AI Wearable";
+    LOG(LOG_TARGET, devTag + "Looki L1 detected: " + name);
+    return true;
   }
 
+  // Possible card skimmer: generic serial modules with factory-default names.
+  // Only an indicator. These modules are also used in harmless DIY projects.
   if (name == "HC-03" || name == "HC-05" || name == "HC-06" || name == "HC-08" ||
       name == "HM-10" || name == "HM-19") {
     outLabel = "Possible Card Skimmer";
@@ -112,7 +85,7 @@ bool isTargetDevice(String name, String address, String serviceUuid, String devi
     return true;
   }
 
-  // Roving Networks OUI — verified real MAC prefix (SparkFun-confirmed)
+  // Roving Networks OUI
   String macLower = address;
   macLower.toLowerCase();
   if (macLower.startsWith("00:06:66")) {
@@ -124,19 +97,138 @@ bool isTargetDevice(String name, String address, String serviceUuid, String devi
   return false;
 }
 
-// --- Tesla vehicle detection ---
+// Specific signatures by one service UUID (name only used for CATHACK)
+static bool matchByUuid(const String& serviceUuid, const String& name, String& outLabel) {
+  if (serviceUuid.isEmpty()) return false;
+
+  if (uuidEq(serviceUuid, LIGHTBLUE_APP_SERVICE_UUID)) {
+    outLabel = "LIGHT BLUE APP";
+    LOG(LOG_TARGET, devTag + "Device with LIGHT BLUE APP detected");
+    return true;
+  }
+
+  // CATHACK signature: UUID plus a generic ESP32 name
+  if (uuidEq(serviceUuid, CATHACK_SERVICE_UUID_3) &&
+      (name == "esp32" || name == "n/a" || name == "<no name>" || name == "Keyboard_a0")) {
+    outLabel = "CATHACK Firmware";
+    LOG(LOG_TARGET, devTag + "Device with CATHACK Firmware detected: " + name);
+    return true;
+  }
+
+  // Flipper Zero: service UUIDs 0x3081 / 0x3082 / 0x3083
+  const String s = shortUuid(serviceUuid);
+  if (s == "3081") {
+    outLabel = "FLIPPER ZERO (Black)";
+    LOG(LOG_TARGET, devTag + "FLIPPER ZERO detected (Black)");
+    return true;
+  }
+  if (s == "3082") {
+    outLabel = "FLIPPER ZERO (White)";
+    LOG(LOG_TARGET, devTag + "FLIPPER ZERO detected (White)");
+    return true;
+  }
+  if (s == "3083") {
+    outLabel = "FLIPPER ZERO (Transparent)";
+    LOG(LOG_TARGET, devTag + "FLIPPER ZERO detected (Transparent)");
+    return true;
+  }
+
+  if (uuidEq(serviceUuid, XIAO_BISCUIT_SERVICE_UUID) ||
+      uuidEq(serviceUuid, XIAO_BISCUIT_SERVICE_UUID_2)) {
+    outLabel = "XIAO BISCUIT";
+    LOG(LOG_TARGET, devTag + "XIAO BISCUIT detected (service UUID match)");
+    return true;
+  }
+
+  return false;
+}
+
+// Generic ESP32-style names (checked last)
+static bool isGenericEspName(const String& s) {
+  return s == "esp32" || s == "ESP32" || s == "n/a" || s == "<no name>" ||
+         s == "Keyboard_a0" || s == "Keyboard_e9" || s == "BruceNet";
+}
+
+static bool matchGenericEsp32(const String& name, const String& deviceInfoService,
+                              String& outLabel) {
+  if (isGenericEspName(name)) {
+    outLabel = "ESP32 Hardware";
+    LOG(LOG_TARGET, devTag + "Device with ESP32 Hardware detected: " + name);
+    return true;
+  }
+  // Note: only matches if the Device Information result is exactly one of these strings.
+  if (!deviceInfoService.isEmpty() && isGenericEspName(trimmed(deviceInfoService))) {
+    outLabel = "ESP32 Hardware";
+    LOG(LOG_TARGET, devTag + "Device with ESP32 Hardware detected (device info): " + name);
+    return true;
+  }
+  return false;
+}
+
+// ===========================================================================
+//  Public API
+// ===========================================================================
+
+bool isTargetDevice(String name, String address, String serviceUuid,
+                    String deviceInfoService, String& outLabel) {
+  outLabel = "";
+
+  if (matchByName(name, address, outLabel))       return true;
+  if (matchByUuid(serviceUuid, name, outLabel))   return true;
+  return matchGenericEsp32(name, deviceInfoService, outLabel);
+}
+
+// Advertisement-only check, independent of any GATT connection.
+// Looks at ALL advertised UUIDs, service-data UUIDs and the company ID.
+bool isTargetAdvertisement(const NimBLEAdvertisedDevice* d, const String& name,
+                           const String& address, uint16_t companyId, String& outLabel) {
+  outLabel = "";
+  if (d == nullptr) return false;
+
+  // 1) specific name / address signatures (once, not once per UUID)
+  if (matchByName(name, address, outLabel)) return true;
+
+  // 2) every advertised UUID, not just the first
+  for (int i = 0; i < d->getServiceUUIDCount(); i++) {
+    if (matchByUuid(String(d->getServiceUUID(i).toString().c_str()), name, outLabel)) return true;
+  }
+  for (int i = 0; i < d->getServiceDataCount(); i++) {
+    if (matchByUuid(String(d->getServiceDataUUID(i).toString().c_str()), name, outLabel)) return true;
+  }
+
+  // 3) company ID signatures
+  if (companyId == 0x0FBA) {
+    outLabel = "FLIPPER ZERO (company ID)";
+    LOG(LOG_TARGET, devTag + "FLIPPER ZERO detected (company ID 0x0FBA)");
+    return true;
+  }
+  if (companyId == 0x09C8 &&
+      (name.isEmpty() || name.startsWith("Penguin-") || name == "FS Ext Battery")) {
+    // Weak signature: this chip vendor appears in other devices too.
+    outLabel = "Possible Flock camera (signature)";
+    LOG(LOG_TARGET, devTag + "Possible Flock camera signature (company ID 0x09C8)");
+    return true;
+  }
+
+  // 4) generic ESP32 names last
+  return matchGenericEsp32(name, "", outLabel);
+}
+
+// ===========================================================================
+//  Tesla / Biscuit / Flipper helpers (used for speech bubbles after GATT)
+// ===========================================================================
+
 static bool isHexChar(char c) {
   return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
 }
 
 bool isTeslaDevice(const String& name, const String& serviceUuid) {
   // Match by Tesla BLE GATT service UUID
-  if (serviceUuid == TESLA_BLE_SERVICE_UUID) {
+  if (!serviceUuid.isEmpty() && uuidEq(serviceUuid, TESLA_BLE_SERVICE_UUID)) {
     return true;
   }
 
-  // Legacy name format: S + 16 hex chars + [C/D/P/R]
-  // e.g. "Sc155040258896e2dC"
+  // Legacy name format: S + 16 hex chars + [C/D/P/R], e.g. "Sc155040258896e2dC"
   if (name.length() == 18 && name[0] == 'S') {
     char suffix = name[17];
     if (suffix == 'C' || suffix == 'D' || suffix == 'P' || suffix == 'R') {
@@ -157,25 +249,15 @@ bool isTeslaDevice(const String& name, const String& serviceUuid) {
 }
 
 bool isXiaoBiscuitDevice(const String& name, const String& serviceUuid) {
-  String uuidLower = serviceUuid;
-  uuidLower.toLowerCase();
-
-  if (uuidLower == XIAO_BISCUIT_SERVICE_UUID || uuidLower == XIAO_BISCUIT_SERVICE_UUID_2) {
+  if (!serviceUuid.isEmpty() &&
+      (uuidEq(serviceUuid, XIAO_BISCUIT_SERVICE_UUID) ||
+       uuidEq(serviceUuid, XIAO_BISCUIT_SERVICE_UUID_2))) {
     return true;
   }
-  if (name == "Xiao Biscuit") {
-    return true;
-  }
-  return false;
+  return name == "Xiao Biscuit";
 }
 
 bool isFlipperDevice(const String& serviceUuid) {
-  String uuid = serviceUuid;
-  uuid.toLowerCase();
-
-  if (uuid.length() >= 8) {
-    uuid = uuid.substring(4, 8);
-  }
-
-  return (uuid == "0x3081" || uuid == "0x3082" || uuid == "0x3083");
+  const String s = shortUuid(serviceUuid);
+  return s == "3081" || s == "3082" || s == "3083";
 }
