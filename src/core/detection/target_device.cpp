@@ -34,6 +34,35 @@ static String trimmed(String s) {
   return s;
 }
 
+// "HC-05", "hc05", "HC_05" -> "HC05"
+static String normName(const String& in) {
+  String out;
+  for (unsigned i = 0; i < in.length(); i++) {
+    char c = in[i];
+    if (c >= 'a' && c <= 'z') c = c - 'a' + 'A';
+    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) out += c;
+  }
+  return out;
+}
+
+// Generic Bluetooth serial modules with factory-default names (normalized).
+static bool isSkimmerModuleName(const String& name) {
+  const String n = normName(name);
+  if (n.isEmpty()) return false;
+
+  static const char* const sigs[] = {
+    "FREE2MOVE", "BTHC05", "BTHC06", "MLTBT05", "BT04A", "BTSPP", "CC41A", "SPPCA", "LINVOR",
+    "HC03", "HC04", "HC05", "HC06", "HC08",
+    "BT04", "BT05", "BT06", "BT08", "CC41",
+    "HM10", "HM11", "HM19", "AT09",
+    "JDY"                                    // JDY-08, -10, -16, -23, -31, ...
+  };
+  for (const char* s : sigs) {
+    if (n.startsWith(s)) return true;
+  }
+  return false;
+}
+
 // ===========================================================================
 //  Matchers. Order in isTargetDevice(): specific signatures first,
 //  generic ESP32 names last, so a specific signature is never shadowed.
@@ -71,15 +100,14 @@ static bool matchByName(const String& name, const String& address, String& outLa
 
   // Possible card skimmer: generic serial modules with factory-default names.
   // Only an indicator. These modules are also used in harmless DIY projects.
-  if (name == "HC-03" || name == "HC-05" || name == "HC-06" || name == "HC-08" ||
-      name == "HM-10" || name == "HM-19") {
+  if (isSkimmerModuleName(name)) {
     outLabel = "Possible Card Skimmer";
     LOG(LOG_TARGET, devTag + "CS: Possible card skimmer module detected: " + name);
     return true;
   }
 
   // RNBT-XXXX name prefix (Roving Networks default naming)
-  if (name.startsWith("RNBT-")) {
+  if (normName(name).startsWith("RNBT")) {
     outLabel = "Possible Card Skimmer (RN module)";
     LOG(LOG_TARGET, devTag + "CS: Possible RN Bluetooth module detected: " + name);
     return true;

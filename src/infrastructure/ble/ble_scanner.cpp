@@ -71,10 +71,13 @@ static ghostble::findmy::TrackBook findMyBook;
 // ---------------------------------------------------------------------------
 String serviceSummary;
 
-// ===========================================================================
-//  Structs
-// ===========================================================================
+static std::atomic<int> lastDisconnectReason{0};
 
+class ScanClientCallbacks : public NimBLEClientCallbacks {
+    void onDisconnect(NimBLEClient*, int reason) override { lastDisconnectReason.store(reason); }
+};
+
+static ScanClientCallbacks scanClientCallbacks;
 // Parsed iBeacon advertisement payload.
 struct IBeaconInfo {
     bool        valid    = false;
@@ -1271,7 +1274,12 @@ void scanForDevices() {
         }
 
         // --- Create NimBLE client (only if we will really connect) ---
-        const bool tryConnect = !skipConnect && ScanContext::is_connectable;
+        bool tryConnect = !skipConnect && ScanContext::is_connectable;
+        if (tryConnect && ESP.getFreeHeap() < 40000) {          // threshold: measure on your device
+            LOG(LOG_SYSTEM, devTag + "Low heap (" + String(ESP.getFreeHeap()) +
+                            " B, largest block " + String(ESP.getMaxAllocHeap()) + " B), skipping connect");
+            tryConnect = false;
+        }
 
         pClient = nullptr;
         if (tryConnect) {
@@ -1280,6 +1288,8 @@ void scanForDevices() {
                 LOG(LOG_SYSTEM, "Failed to create BLE client — skipping device.");
                 continue;
             }
+            lastDisconnectReason.store(0);
+            pClient->setClientCallbacks(&scanClientCallbacks, false);
             // pClient->setConnectTimeout(3 * 1000);
             pClient->setConnectTimeout(currentRSSI < -85 ? 2500 : 3000);
             vTaskDelay(pdMS_TO_TICKS(200));
@@ -1343,7 +1353,7 @@ void scanForDevices() {
                         // advertisement stage did not flag it (e.g. name-only match), count now
                         ScanContext::susDevice++;
                         SusLog::add("Meta Ray-Ban Glasses", ScanContext::addrStr.c_str(),
-                                    (int8_t)ScanContext::rssi.load());   // optional
+                                    (int8_t)ScanContext::rssi.load());
                         DeviceContext::xpManager.awardXP(10.0f);
                     } else {
                         DeviceContext::xpManager.awardXP(5.0f);          // confirmation bonus
