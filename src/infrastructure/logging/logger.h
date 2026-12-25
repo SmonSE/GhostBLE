@@ -21,7 +21,7 @@ enum LogCategory : uint16_t {
     LOG_LORA       = (1 << 11),  // LoRa-specific logs
     LOG_MISC       = (1 << 12),  // Miscellaneous logs
     LOG_DETAILED   = (1 << 13),  // Detailed logs
-    LOG_UNUSED_14  = (1 << 14),  // Unused
+    LOG_HONEYPOT   = (1 << 14),  // Honeypot logs
     LOG_UNUSED_15  = (1 << 15),  // Unused
     LOG_ALL        = 0xFFFF
 };
