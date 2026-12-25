@@ -17,7 +17,7 @@
 //                       kein FreeRTOS-Task schreibt darauf
 // ============================================================
 
-enum class ScannerSource : uint8_t { BLE = 0, LORA = 1 };
+enum class ScannerSource : uint8_t { BLE = 0, LORA = 1, HONEYPOT = 2 };
  
 namespace ScanContext {
 

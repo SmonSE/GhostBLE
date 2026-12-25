@@ -37,6 +37,7 @@
 #include "infrastructure/platform/hardware_config.h"
 #include "infrastructure/platform/hardware.h"
 #include "infrastructure/lora/lora_scanner.h"
+#include "infrastructure/ble/ble_honeypot.h"
 
 
 static float         smoothedVoltage    = 0;
@@ -54,6 +55,15 @@ static int voltageToPercent(int mv) {
         if (mv >= level.mv) return level.percent;
     }
     return 5;
+}
+
+// "4s", "12m", "3h", or "--" if nothing happened yet
+static void fmtAgo(uint32_t eventMs, char* out, size_t n) {
+    if (eventMs == 0) { snprintf(out, n, "--"); return; }
+    const uint32_t s = (millis() - eventMs) / 1000;
+    if      (s < 60)   snprintf(out, n, "%us", (unsigned)s);
+    else if (s < 3600) snprintf(out, n, "%um", (unsigned)(s / 60));
+    else               snprintf(out, n, "%uh", (unsigned)(s / 3600));
 }
 
 // ----------------------------------------------------------------
@@ -83,9 +93,13 @@ void drawWifiIcon(int x, int y, bool active) {
 void drawScanIcon(int x, int y, ScanState state, int radius) {
     uint16_t color;
     switch (state) {
-        case SCAN_RUNNING:
-            color = (ScanContext::scannerSource.load() == ScannerSource::LORA) ? TFT_ORANGE : BLUE;
+        case SCAN_RUNNING: {
+            const auto src = ScanContext::scannerSource.load();
+            color = (src == ScannerSource::LORA)     ? TFT_ORANGE
+                  : (src == ScannerSource::HONEYPOT) ? TFT_MAGENTA
+                  :                                    BLUE;
             break;
+        }
         case SCAN_STOPPING: color = YELLOW; break;
         case SCAN_OFF:      color = 0x4208; break;
     }
@@ -315,6 +329,7 @@ void showHelpOverlay() {
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn D        Display sleep"); y += lineH;
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn L        LoRaWan Scanner"); y += lineH;
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn M/Q      Main/Quick Menu"); y += lineH;
+        M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn O        Honeypot Mode"); y += lineH;
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn P        Pointer in log"); y += lineH;
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn R        Research Mode"); y += lineH;
         M5.Lcd.setCursor(10, y); M5.Lcd.print("Btn S        Scan Mode"); y += lineH;
@@ -622,6 +637,24 @@ void drawStatusIcons(int x, int y) {
         drawScanIcon(x + 15, y + 1, SCAN_OFF, 3);
     }
 
+    if (ScanContext::scannerSource.load() == ScannerSource::HONEYPOT) {
+        const Honeypot::Stats hp = Honeypot::getStats();
+        const int tx = 35, ty = 2;
+        M5.Lcd.fillRect(tx, ty, 160, 10, 0x00C4);
+        M5.Lcd.setTextColor(hp.connected ? RED : TFT_MAGENTA, 0x00C4);
+        M5.Lcd.setCursor(tx, ty + 1);
+        char line[27];
+        if (hp.connected) {
+            snprintf(line, sizeof(line), "HONEYPOT %s",
+                    strlen(hp.lastAddr) >= 17 ? hp.lastAddr + 9 : hp.lastAddr);
+        } else {
+            snprintf(line, sizeof(line), "HONEYPOT %s",
+                    ScanContext::bleScanEnabled.load() ? "waiting" : "off");
+        }
+        M5.Lcd.setCursor(tx, ty + 1);
+        //M5.Lcd.printf("%-22s", line);   // Leerzeichen überschreiben alten Text
+        return;
+    }
 
     // LoRa marker (erased again in BLE mode)
     if (ScanContext::scannerSource.load() == ScannerSource::LORA) {
@@ -668,6 +701,25 @@ void drawStatusIcons(int x, int y) {
 
 void drawStats(int sniffed, int sus, int spotted, int x, int y) {
 
+    if (ScanContext::scannerSource.load() == ScannerSource::HONEYPOT) {
+        const Honeypot::Stats hp = Honeypot::getStats();
+
+        M5.Lcd.setTextColor(WHITE, 0x00C4);
+
+        M5.Lcd.setCursor(x, y);
+        M5.Lcd.printf("Vis %-4u", (unsigned)hp.connections);
+
+        M5.Lcd.setCursor(x, y + STATS_LINE_HEIGHT);
+        M5.Lcd.printf("Act %-4u", (unsigned)hp.activeScanners);
+
+        M5.Lcd.setCursor(x, y + STATS_LINE_HEIGHT * 2);
+        M5.Lcd.printf("Rte %-3u", (unsigned)hp.scanRate);
+
+        M5.Lcd.setCursor(x, y + STATS_LINE_HEIGHT * 3);
+        M5.Lcd.printf("Dev %-4u", (unsigned)hp.uniqueScanners);
+
+        return;
+    }
     if (ScanContext::scannerSource.load() == ScannerSource::LORA) {
         size_t mes = 0, lwa = 0;
         LoraScanner::nodeCounts(mes, lwa);

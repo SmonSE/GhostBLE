@@ -46,7 +46,7 @@ static const char* catFileNames[] = {
     "/GhostBLE/lora.log",       // 11 LOG_LORA
     "/GhostBLE/misc.log",       // 12 LOG_MISC
     "/GhostBLE/detailed.log",   // 13 LOG_DETAILED
-    "/GhostBLE/misc.log",       // 14
+    "/GhostBLE/honeypot.log",   // 14 LOG_HONEYPOT
     "/GhostBLE/misc.log",       // 15
 };
 
@@ -142,7 +142,7 @@ void logNewBoot() {
         if (strcmp(catFileNames[i], "/GhostBLE/misc.log") == 0) continue;
 
         LogCategory cat = (LogCategory)(1 << i);
-        if (cat == LOG_DETAILED) continue;
+        if (cat == LOG_DETAILED || cat == LOG_HONEYPOT) continue;
         if (!(enabledCategories & (uint16_t)cat)) continue;
 
         logForce(cat, "");

@@ -24,6 +24,7 @@
 #include "src/config/scan_config.h"
 
 #include "src/infrastructure/ble/ble_scanner.h"
+#include "src/infrastructure/ble/ble_honeypot.h"
 #include "src/infrastructure/ble/gattServices/init_gatt_service.h"
 #include "src/infrastructure/gps/gps_manager.h"
 #include "src/infrastructure/logging/logger.h"
@@ -51,6 +52,18 @@ static MenuState menuState;  // globale Instanz
 TaskHandle_t scanTaskHandle = NULL;
 
 
+void switchHoneypotMode() {
+  if (ScanContext::bleScanEnabled.load() || ScanContext::scanIsRunning.load()) {
+    nibblesSpeechShowCustom("STOP SCAN FIRST");
+    return;
+  }
+  const bool toHoneypot = (ScanContext::scannerSource.load() != ScannerSource::HONEYPOT);
+  ScanContext::scannerSource.store(toHoneypot ? ScannerSource::HONEYPOT : ScannerSource::BLE);
+  LOG(LOG_CONTROL, String("Scanner source: ") + (toHoneypot ? "HONEYPOT" : "BLE"));
+  nibblesSpeechShowCustom(toHoneypot ? "HONEYPOT MODE" : "BLE MODE");
+  showFindingCounter(ScanContext::targetConnects, ScanContext::susDevice, ScanContext::allSpottedDevice);
+}
+
 void switchScannerMode() {
 #if defined(LORA_CS_PIN)
   const bool bleSource = (ScanContext::scannerSource.load() == ScannerSource::BLE);
@@ -76,8 +89,8 @@ void switchScannerMode() {
   }
  
   String txt;
-  if (ScanContext::scannerSource.load() == ScannerSource::BLE) {
-    txt = "BLE MODE";
+  if (ScanContext::scannerSource.load() == ScannerSource::HONEYPOT) {
+    ScanContext::scannerSource.store(ScannerSource::BLE);
   } else {
     switch (LoraScanner::getProfile()) {
       case LoraScanner::RadioProfile::AUTO:       txt = "LORA AUTO"; break;
@@ -97,54 +110,55 @@ void switchScannerMode() {
 
 void scanTask(void* parameter) {
   bool loraRunning = false;
+  bool honeypotRunning = false;
 
   while (true) {
-    const bool enabled =
-        ScanContext::bleScanEnabled;
+    const bool enabled = ScanContext::bleScanEnabled;
+    const auto source  = ScanContext::scannerSource.load(std::memory_order_relaxed);
+    const bool loraMode     = (source == ScannerSource::LORA);
+    const bool honeypotMode = (source == ScannerSource::HONEYPOT);
 
-    const bool loraMode =
-        (ScanContext::scannerSource.load(std::memory_order_relaxed)
-         == ScannerSource::LORA);
-
-    // ----------------------------------------------------------
-    // LoRa starten, sobald LoRa-Modus + Scan aktiv
-    // ----------------------------------------------------------
+    // ---- LoRa start/stop (unchanged) ----
     if (enabled && loraMode && !loraRunning) {
-
       loraRunning = LoraScanner::begin();
-
       if (!loraRunning) {
         LOG(LOG_SYSTEM, "LoRa start failed - back to BLE");
-
-        ScanContext::scannerSource.store(
-            ScannerSource::BLE,
-            std::memory_order_relaxed
-        );
-
+        ScanContext::scannerSource.store(ScannerSource::BLE, std::memory_order_relaxed);
         nibblesSpeechShowCustom("NO LORA!");
       }
     }
-
-    // ----------------------------------------------------------
-    // LoRa schlafen legen, sobald Scan gestoppt
-    // oder Modus gewechselt
-    // ----------------------------------------------------------
     if ((!enabled || !loraMode) && loraRunning) {
       LoraScanner::end();
       loraRunning = false;
     }
 
-    // ----------------------------------------------------------
-    // Scanner ausführen
-    // ----------------------------------------------------------
-    if (enabled && !ScanContext::scanIsRunning) {
+    // ---- Honeypot start/stop ----
+    if (enabled && honeypotMode && !honeypotRunning) {
+      honeypotRunning = Honeypot::begin();
+      if (!honeypotRunning) {
+        LOG(LOG_SYSTEM, "Honeypot start failed - back to BLE");
+        ScanContext::scannerSource.store(ScannerSource::BLE, std::memory_order_relaxed);
+        nibblesSpeechShowCustom("NO HONEYPOT!");
+      }
+    }
+    if ((!enabled || !honeypotMode) && honeypotRunning) {
+      Honeypot::end();
+      honeypotRunning = false;
+    }
 
+    if (honeypotRunning) {          // the honeypot owns the radio, no scanning
+      Honeypot::update();
+      vTaskDelay(pdMS_TO_TICKS(100));
+      continue;
+    }
+
+    // ---- Scanner (unchanged, plus !honeypotMode) ----
+    if (enabled && !ScanContext::scanIsRunning) {
       if (loraRunning) {
         LoraScanner::scan();
         continue;
       }
-
-      if (!loraMode) {
+      if (!loraMode && !honeypotMode) {
         nibblesSpeechNotifyEvent();
         scanForDevices();
       }
@@ -464,7 +478,7 @@ if (M5Cardputer.Keyboard.isChange()) {
       // ── Nichts offen: globale Shortcuts ──
       if (status.fn && !ScanContext::bleScanEnabled) {
         LOG(LOG_CONTROL, "FN pressed");
-        //toggleWiFi();
+        //Honeypot::begin();
       }
       if (status.tab && !ScanContext::bleScanEnabled) {
         LOG(LOG_CONTROL, "TAB pressed");
@@ -539,6 +553,11 @@ if (M5Cardputer.Keyboard.isChange()) {
         if (key == 'h' || key == 'H') {
           LOG(LOG_CONTROL, "H pressed — showing help");
           showHelpOverlay();
+          return;
+        }
+        if (key == 'o' || key == 'O') {
+          LOG(LOG_CONTROL, "O pressed — honeypot mode");
+          switchHoneypotMode();
           return;
         }
         if (key == 's' || key == 'S') {
@@ -1180,6 +1199,17 @@ if (M5Cardputer.Keyboard.isChange()) {
       showFindingCounter(ScanContext::targetConnects, ScanContext::susDevice, ScanContext::allSpottedDevice);
     }
   }
+
+  // Honeypot: refresh counters and the live indicator once per second
+  if (ScanContext::scannerSource.load() == ScannerSource::HONEYPOT &&
+      ScanContext::bleScanEnabled.load()) {
+    static unsigned long lastHpDraw = 0;
+    if (currentTime - lastHpDraw >= 1000) {
+      lastHpDraw = currentTime;
+      showFindingCounter(ScanContext::targetConnects, ScanContext::susDevice, ScanContext::allSpottedDevice);
+    }
+  }
+
   // NibBLEs speech system (idle mumbling)
   nibblesSpeechUpdate(currentTime);
 
