@@ -42,7 +42,8 @@ enum class ChrId  : uint8_t {
     Other, 
     DeviceInfo, 
     Message, Note, 
-    Notify 
+    Notify ,
+    Model
 };
 
 struct Event {
@@ -54,6 +55,8 @@ struct Event {
     uint16_t originalLen;   // Original write length
     uint8_t  data[MAX_WRITE_BYTES];
     char     addr[18];
+    uint8_t  addrType;
+    uint16_t mtu, interval, latency, timeout;
 };
 
 static QueueHandle_t       queue_        = nullptr;
@@ -70,6 +73,7 @@ static std::atomic<bool>   running_{false};
 static std::atomic<uint16_t> visitor_{NO_CONN};   // accepted visitor, NO_CONN = none
 static std::atomic<int>    liveConns_{0};
 static std::atomic<uint32_t> droppedEvents_{0};
+static std::atomic<uint16_t> visitorMtu_{23};
 
 // update()-side state (scan task only)
 static uint32_t connectMs_    = 0;
@@ -111,7 +115,9 @@ static ChrId idOf(NimBLECharacteristic* c) {
     if (c == msgChr_)    return ChrId::Message;
     if (c == noteChr_)   return ChrId::Note;
     if (c == notifyChr_) return ChrId::Notify;
-    if (c == disChr_ || c == modelChr_) return ChrId::DeviceInfo;
+    if (c == disChr_)   return ChrId::DeviceInfo;
+    if (c == disChr_) return ChrId::DeviceInfo;
+    if (c == modelChr_) return ChrId::Model;
     return ChrId::Other;
 }
 
@@ -121,6 +127,7 @@ static const char* chrName(ChrId id) {
         case ChrId::Message:    return "message";
         case ChrId::Note:       return "note";
         case ChrId::Notify:     return "notify";
+        case ChrId::Model:      return "model";
         default:                return "other";
     }
 }
@@ -141,7 +148,7 @@ class AdvCb : public NimBLEExtAdvertisingCallbacks {
         const std::string address = addr.toString();
         strncpy(ev.addr, address.c_str(), sizeof(ev.addr) - 1);
         ev.addr[sizeof(ev.addr) - 1] = '\0';
-
+        ev.addrType = addr.getType();
         push(ev);
     }
 };
@@ -153,16 +160,18 @@ class ServerCb : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* server, NimBLEConnInfo& info) override {
         const uint16_t h = info.getConnHandle();
         uint16_t expected = NO_CONN;
+        liveConns_.fetch_add(1);
+
         if (!visitor_.compare_exchange_strong(expected, h)) {
-            liveConns_.fetch_add(1);
             server->disconnect(h);          // only one visitor at a time
             return;
         }
-        liveConns_.fetch_add(1);
+        visitorMtu_.store(info.getMTU());
 
         Event ev{};
         ev.type = EvType::Connect;
         ev.connHandle = h;
+        ev.addrType = info.getAddress().getType();
         strncpy(ev.addr, info.getAddress().toString().c_str(), sizeof(ev.addr) - 1);
         push(ev);
     }
@@ -177,12 +186,20 @@ class ServerCb : public NimBLEServerCallbacks {
         ev.connHandle = h;
         ev.reason = reason;
         strncpy(ev.addr, info.getAddress().toString().c_str(), sizeof(ev.addr) - 1);
+        ev.mtu      = visitorMtu_.load();
+        ev.interval = info.getConnInterval();
+        ev.latency  = info.getConnLatency();
+        ev.timeout  = info.getConnTimeout();
         push(ev);
 
         uint16_t expected = h;
         if (visitor_.compare_exchange_strong(expected, NO_CONN)) {
             restartAdvertising_.store(true, std::memory_order_relaxed);
         }
+    }
+
+    void onMTUChange(uint16_t mtu, NimBLEConnInfo& info) override {
+        if (visitor_.load() == info.getConnHandle()) visitorMtu_.store(mtu);
     }
 };
 
@@ -348,6 +365,16 @@ static void logLine(const String& s) {
     logForce(LOG_HONEYPOT, "[HP] " + ts() + " " + s);
 }
 
+static const char* addrKind(const Event& ev) {
+    if (ev.addrType == BLE_ADDR_PUBLIC || ev.addrType == BLE_ADDR_PUBLIC_ID) return "public";
+    switch (strtol(ev.addr, nullptr, 16) >> 6) {   // oberste 2 Bit
+        case 3:  return "random static";
+        case 1:  return "private resolvable";
+        case 0:  return "private non-resolvable";
+        default: return "unknown";
+    }
+}
+
 static void handle(const Event& ev) {
     const uint32_t now = millis();
 
@@ -363,7 +390,7 @@ static void handle(const Event& ev) {
             stats_.lastEventMs      = now;
             strncpy(stats_.lastAddr, ev.addr, sizeof(stats_.lastAddr) - 1);
             portEXIT_CRITICAL(&mux_);
-            logLine(String("CONNECT ") + ev.addr);
+            logLine(String("CONNECT ") + ev.addr + " (" + addrKind(ev) + ")");
             nibblesSpeechShowCustom("Visitor!");
             return;
         }
@@ -373,8 +400,11 @@ static void handle(const Event& ev) {
             stats_.connected   = false;
             stats_.lastEventMs = now;
             portEXIT_CRITICAL(&mux_);
-            logLine(String("DISCONNECT ") + ev.addr + " reason=0x" + String(ev.reason, HEX) +
-                    " after " + String(dur) + "s");
+            logLine(String("DISCONNECT ") + ev.addr + " reason=0x" + String(ev.reason, HEX) + " after " + String(dur) + "s");
+            logLine("PARAMS mtu=" + String(ev.mtu) +
+                    " interval=" + String(ev.interval * 1.25f) + "ms" +
+                    " latency=" + String(ev.latency) +
+                    " timeout=" + String(ev.timeout * 10) + "ms");
             return;
         }
         case EvType::ScanRequest: {
@@ -421,7 +451,7 @@ static void handle(const Event& ev) {
 
             portEXIT_CRITICAL(&mux_);
 
-            logLine(String("SCAN_REQUEST from ") + ev.addr);
+            logLine(String("SCAN_REQUEST from ") + ev.addr + " (" + addrKind(ev) + ")");
             return;
         }
         default: break;
