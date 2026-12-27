@@ -7,6 +7,9 @@
 
 #include "infrastructure/logging/logger.h"
 #include "app/interaction/nibbles_speech.h"
+#include "ui/expression/show_expression.h"
+#include "app/context/ui_context.h"
+
 
 // NOTE: written against the NimBLE-Arduino 2.x API (NimBLEConnInfo callbacks).
 // The advertising part is isolated in startAdvertising(): with
@@ -38,12 +41,16 @@ enum class EvType : uint8_t {
     Subscribe,
     ScanRequest
 };
-enum class ChrId  : uint8_t { 
-    Other, 
-    DeviceInfo, 
-    Message, Note, 
-    Notify ,
-    Model
+
+enum class ChrId : uint8_t {
+    Other,
+    DeviceInfo,
+    Model,
+    Message,
+    Note,
+    Notify,
+    Battery,
+    Control
 };
 
 struct Event {
@@ -57,6 +64,7 @@ struct Event {
     char     addr[18];
     uint8_t  addrType;
     uint16_t mtu, interval, latency, timeout;
+    uint32_t ms;
 };
 
 static QueueHandle_t       queue_        = nullptr;
@@ -66,6 +74,8 @@ static NimBLECharacteristic* msgChr_     = nullptr;
 static NimBLECharacteristic* noteChr_    = nullptr;
 static NimBLECharacteristic* notifyChr_  = nullptr;
 static NimBLECharacteristic* modelChr_   = nullptr;
+static NimBLECharacteristic* batteryChr_ = nullptr;
+static NimBLECharacteristic* controlChr_ = nullptr;
 
 static bool advertisingConfigured_       = false;
 static bool                built_        = false;
@@ -79,6 +89,9 @@ static std::atomic<uint16_t> visitorMtu_{23};
 static uint32_t connectMs_    = 0;
 static int      visitEvents_  = 0;
 static bool     kicked_       = false;
+static int      visitReads_ = 0, visitWrites_ = 0, visitSubs_ = 0;
+static uint32_t visitStartMs_ = 0;
+static int32_t  firstActionMs_ = -1;
 
 static std::atomic<bool> restartAdvertising_{false};
 
@@ -105,29 +118,33 @@ struct ScanRateBucket {
 
 static ScanRateBucket scanRateBuckets_[5] = {};
 
-static void push(const Event& ev) {
+static void push(Event ev) {
+    ev.ms = millis();
     if (!queue_ || xQueueSend(queue_, &ev, 0) != pdTRUE) {
         droppedEvents_.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
 static ChrId idOf(NimBLECharacteristic* c) {
-    if (c == msgChr_)    return ChrId::Message;
-    if (c == noteChr_)   return ChrId::Note;
-    if (c == notifyChr_) return ChrId::Notify;
-    if (c == disChr_)   return ChrId::DeviceInfo;
-    if (c == disChr_) return ChrId::DeviceInfo;
-    if (c == modelChr_) return ChrId::Model;
+    if (c == disChr_)     return ChrId::DeviceInfo;
+    if (c == modelChr_)   return ChrId::Model;
+    if (c == msgChr_)     return ChrId::Message;
+    if (c == noteChr_)    return ChrId::Note;
+    if (c == notifyChr_)  return ChrId::Notify;
+    if (c == batteryChr_) return ChrId::Battery;
+    if (c == controlChr_) return ChrId::Control;
     return ChrId::Other;
 }
 
 static const char* chrName(ChrId id) {
     switch (id) {
-        case ChrId::DeviceInfo: return "device info";
+        case ChrId::DeviceInfo: return "manufacturer";
+        case ChrId::Model:      return "model";
         case ChrId::Message:    return "message";
         case ChrId::Note:       return "note";
         case ChrId::Notify:     return "notify";
-        case ChrId::Model:      return "model";
+        case ChrId::Battery:    return "battery";
+        case ChrId::Control:    return "control point";
         default:                return "other";
     }
 }
@@ -269,6 +286,12 @@ static void buildServerOnce() {
     modelChr_->setValue(ADV_NAME);
     modelChr_->setCallbacks(&chrCb_);
 
+    NimBLEService* bat = server_->createService("180F");
+    batteryChr_ = bat->createCharacteristic("2A19", NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+    const uint8_t level = 78;
+    batteryChr_->setValue(&level, 1);
+    batteryChr_->setCallbacks(&chrCb_);
+
     // GhostBLE service
     NimBLEService* svc = server_->createService(SVC_UUID);
 
@@ -285,6 +308,10 @@ static void buildServerOnce() {
                                            NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
     notifyChr_->setValue(NOTIFY_TEXT);
     notifyChr_->setCallbacks(&chrCb_);
+
+    controlChr_ = svc->createCharacteristic("47485354-0005-4000-8000-000000000001",
+                                        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+    controlChr_->setCallbacks(&chrCb_);
 
     built_ = true;
 }
@@ -392,6 +419,9 @@ static void handle(const Event& ev) {
             portEXIT_CRITICAL(&mux_);
             logLine(String("CONNECT ") + ev.addr + " (" + addrKind(ev) + ")");
             nibblesSpeechShowCustom("Visitor!");
+            visitReads_ = visitWrites_ = visitSubs_ = 0;
+            visitStartMs_  = ev.ms;
+            firstActionMs_ = -1;
             return;
         }
         case EvType::Disconnect: {
@@ -405,6 +435,26 @@ static void handle(const Event& ev) {
                     " interval=" + String(ev.interval * 1.25f) + "ms" +
                     " latency=" + String(ev.latency) +
                     " timeout=" + String(ev.timeout * 10) + "ms");
+
+            const char* verdict = visitWrites_ ? "writer"
+                                : visitSubs_   ? "subscriber"
+                                : visitReads_  ? "reader"
+                                :                "connect only";
+            logLine(String("VERDICT ") + verdict +
+                    " r=" + visitReads_ + " w=" + visitWrites_ + " s=" + visitSubs_ +
+                    " first=" + (firstActionMs_ < 0 ? String("-") : String(firstActionMs_) + "ms"));
+            if (noteChr_) noteChr_->setValue("Write a note, GhostBLE logs it.");
+
+            // in handle(), direkt VOR "if (++visitEvents_ > MAX_EVENTS_PER_VISIT) return;"
+            if (firstActionMs_ < 0) firstActionMs_ = ev.ms - visitStartMs_;
+            if (ev.type == EvType::Read)      visitReads_++;
+            if (ev.type == EvType::Subscribe) visitSubs_++;
+            if (ev.type == EvType::Write && ++visitWrites_ == 1 &&
+                !UIContext::isAngryTaskRunning.load()) {
+                xTaskCreate(showAngryExpressionTask, "hpAngry", 4096, nullptr, 1,
+                            &UIContext::angryTaskHandle);
+            }
+
             return;
         }
         case EvType::ScanRequest: {
