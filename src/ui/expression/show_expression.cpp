@@ -19,6 +19,7 @@
 #include "ui/icons/scan_icon.h"
 #include "ui/menu/menu_controller.h"
 #include "ui/susview/sus_device_view.h"
+#include "ui/tasks/ui_expression_tasks.h"
 
 #include "assets/nibblesFront.h"
 #include "assets/nibblesGlasses.h"
@@ -423,6 +424,49 @@ void showGlassesExpressionTask(void* parameter) {
     UIContext::isGlassesTaskRunning.store(false);
     UIContext::glassesTaskHandle = nullptr;
     vTaskDelete(NULL);
+}
+
+void showHoneypotUi(uint8_t ev) {
+    static uint8_t  pending = 0;
+    static uint32_t busyUntil = 0, lastIdle = 0, lastDraw = 0;
+
+    pending |= ev;                                   // nichts geht verloren
+    const uint32_t now = millis();
+    if ((int32_t)(now - busyUntil) < 0) return;      // Gesicht läuft noch
+
+    if (MenuController::isOpen() || SusDeviceView::isOpen() || FinderListView::isOpen() ||
+        ApproachView::isOpen() || FileManagerView::isOpen() || UIContext::helpOverlayVisible ||
+        ConnectedDeviceView::isOpen() || GattConsoleView::isOpen()) return;
+
+    if (pending & Honeypot::UI_WRITE) {
+        pending &= ~Honeypot::UI_WRITE;
+        busyUntil = now + 4500;
+        UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
+            UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
+    } else if (pending & Honeypot::UI_CONNECT) {
+        pending &= ~Honeypot::UI_CONNECT;
+        busyUntil = now + 2500;
+        UIExpressionTasks::showIfNotRunning(showThugLifeExpressionTask, "HpThug",
+            UIContext::isThugLifeTaskRunning, UIContext::thugLifeTaskHandle, 4096, 4, 1);
+    } else if (pending & Honeypot::UI_NEW) {
+        pending &= ~Honeypot::UI_NEW;
+        busyUntil = now + 5500;
+        strlcpy(UIContext::glassesBubbleText, "New scanner!",
+                sizeof(UIContext::glassesBubbleText));
+        UIExpressionTasks::showIfNotRunning(showGlassesExpressionTask, "BLEGlasses",
+            UIContext::isGlassesTaskRunning, UIContext::glassesTaskHandle, 4096, 4, 1);
+    } else if (now - lastIdle > 6000) {
+        lastIdle = now;
+        busyUntil = now + 1500;
+        UIExpressionTasks::showIfNotRunning(showHappyExpressionTask, "HpHappy",
+            UIContext::isHappyTaskRunning, UIContext::happyTaskHandle, 4096, 4, 1);
+    } else if (pending && now - lastDraw >= 500) {
+        pending = 0;
+        lastDraw = now;
+        showFindingCounter(ScanContext::targetConnects.load(),
+                           ScanContext::susDevice.load(),
+                           ScanContext::allSpottedDevice.load());
+    }
 }
 
 void showGlassesMeshExpressionTask(void* parameter) {

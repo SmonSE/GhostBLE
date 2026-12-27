@@ -148,6 +148,7 @@ void scanTask(void* parameter) {
 
     if (honeypotRunning) {          // the honeypot owns the radio, no scanning
       Honeypot::update();
+      showHoneypotUi(Honeypot::takeUiEvents());
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
     }
@@ -1189,23 +1190,14 @@ if (M5Cardputer.Keyboard.isChange()) {
 #endif // !CARDPUTER
 
   // Update GPS if wardriving is active
-  if (NetworkContext::wardrivingEnabled.load()) {
+  if (NetworkContext::wardrivingEnabled.load() &&
+      ScanContext::scannerSource.load() != ScannerSource::HONEYPOT) {
     NetworkContext::gpsManager.update();
 
     // Refresh GPS status bar every second
     static unsigned long lastGPSDisplayUpdate = 0;
     if (currentTime - lastGPSDisplayUpdate >= 1000) {
       lastGPSDisplayUpdate = currentTime;
-      showFindingCounter(ScanContext::targetConnects, ScanContext::susDevice, ScanContext::allSpottedDevice);
-    }
-  }
-
-  // Honeypot: refresh counters and the live indicator once per second
-  if (ScanContext::scannerSource.load() == ScannerSource::HONEYPOT &&
-      ScanContext::bleScanEnabled.load()) {
-    static unsigned long lastHpDraw = 0;
-    if (currentTime - lastHpDraw >= 1000) {
-      lastHpDraw = currentTime;
       showFindingCounter(ScanContext::targetConnects, ScanContext::susDevice, ScanContext::allSpottedDevice);
     }
   }
