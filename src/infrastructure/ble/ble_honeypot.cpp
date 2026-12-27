@@ -9,6 +9,7 @@
 #include "app/interaction/nibbles_speech.h"
 #include "ui/expression/show_expression.h"
 #include "app/context/ui_context.h"
+#include "app/context/scan_context.h"
 
 
 // NOTE: written against the NimBLE-Arduino 2.x API (NimBLEConnInfo callbacks).
@@ -402,6 +403,18 @@ static const char* addrKind(const Event& ev) {
     }
 }
 
+static void refreshUi() {
+    showFindingCounter(ScanContext::targetConnects.load(),
+                       ScanContext::susDevice.load(),
+                       ScanContext::allSpottedDevice.load());
+}
+
+static bool faceBusy() {
+    return UIContext::isGlassesTaskRunning.load() ||
+           UIContext::isThugLifeTaskRunning.load() ||
+           UIContext::isAngryTaskRunning.load();
+}
+
 static void handle(const Event& ev) {
     const uint32_t now = millis();
 
@@ -458,25 +471,20 @@ static void handle(const Event& ev) {
             return;
         }
         case EvType::ScanRequest: {
-            portENTER_CRITICAL(&mux_);
-
-            // Count every scan request
-            stats_.scanRequests++;
-
-            // Record request in a rolling 5-second window
+            bool isNew = false;
             const uint32_t currentSecond = now / 1000;
             const uint8_t bucketIndex = currentSecond % 5;
+
+            portENTER_CRITICAL(&mux_);
+            stats_.scanRequests++;
 
             if (scanRateBuckets_[bucketIndex].second != currentSecond) {
                 scanRateBuckets_[bucketIndex].second = currentSecond;
                 scanRateBuckets_[bucketIndex].count = 0;
             }
-
             scanRateBuckets_[bucketIndex].count++;
 
-            // Find existing scanner
             int found = -1;
-
             for (uint8_t i = 0; i < scannerAddrCount_; i++) {
                 if (strcmp(scanners_[i].addr, ev.addr) == 0) {
                     found = i;
@@ -485,26 +493,31 @@ static void handle(const Event& ev) {
             }
 
             if (found >= 0) {
-                // Refresh activity timestamp
                 scanners_[found].lastSeenMs = now;
             } else if (scannerAddrCount_ < MAX_SCANNERS) {
-                // Register new scanner
-                strncpy(scanners_[scannerAddrCount_].addr, ev.addr, 17);
-                scanners_[scannerAddrCount_].addr[17] = '\0';
+                strlcpy(scanners_[scannerAddrCount_].addr, ev.addr,
+                        sizeof(scanners_[0].addr));
                 scanners_[scannerAddrCount_].lastSeenMs = now;
-
                 scannerAddrCount_++;
                 stats_.uniqueScanners = scannerAddrCount_;
+                isNew = true;
             }
 
             stats_.lastEventMs = now;
-
             portEXIT_CRITICAL(&mux_);
 
-            logLine(String("SCAN_REQUEST from ") + ev.addr + " (" + addrKind(ev) + ")");
+            if (isNew) {
+                logLine(String("NEW SCANNER ") + ev.addr + " (" + addrKind(ev) + ")");
+                if (!faceBusy()) {
+                    strlcpy(UIContext::glassesBubbleText, "New scanner!",
+                            sizeof(UIContext::glassesBubbleText));
+                    xTaskCreate(showGlassesExpressionTask, "hpScan", 4096, nullptr, 1,
+                                &UIContext::glassesTaskHandle);
+                }
+            }
+            refreshUi();
             return;
         }
-        default: break;
     }
 
     // read / write / subscribe: count always, log only below the flood limit
