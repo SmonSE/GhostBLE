@@ -85,6 +85,9 @@ static std::atomic<uint16_t> visitor_{NO_CONN};   // accepted visitor, NO_CONN =
 static std::atomic<int>    liveConns_{0};
 static std::atomic<uint32_t> droppedEvents_{0};
 static std::atomic<uint16_t> visitorMtu_{23};
+static std::atomic<uint8_t> uiEvents_{0};
+
+uint8_t takeUiEvents() { return uiEvents_.exchange(0); }
 
 // update()-side state (scan task only)
 static uint32_t connectMs_    = 0;
@@ -403,18 +406,6 @@ static const char* addrKind(const Event& ev) {
     }
 }
 
-static void refreshUi() {
-    showFindingCounter(ScanContext::targetConnects.load(),
-                       ScanContext::susDevice.load(),
-                       ScanContext::allSpottedDevice.load());
-}
-
-static bool faceBusy() {
-    return UIContext::isGlassesTaskRunning.load() ||
-           UIContext::isThugLifeTaskRunning.load() ||
-           UIContext::isAngryTaskRunning.load();
-}
-
 static void handle(const Event& ev) {
     const uint32_t now = millis();
 
@@ -431,10 +422,10 @@ static void handle(const Event& ev) {
             strncpy(stats_.lastAddr, ev.addr, sizeof(stats_.lastAddr) - 1);
             portEXIT_CRITICAL(&mux_);
             logLine(String("CONNECT ") + ev.addr + " (" + addrKind(ev) + ")");
-            nibblesSpeechShowCustom("Visitor!");
             visitReads_ = visitWrites_ = visitSubs_ = 0;
             visitStartMs_  = ev.ms;
             firstActionMs_ = -1;
+            uiEvents_.fetch_or(UI_CONNECT);
             return;
         }
         case EvType::Disconnect: {
@@ -458,16 +449,8 @@ static void handle(const Event& ev) {
                     " first=" + (firstActionMs_ < 0 ? String("-") : String(firstActionMs_) + "ms"));
             if (noteChr_) noteChr_->setValue("Write a note, GhostBLE logs it.");
 
-            // in handle(), direkt VOR "if (++visitEvents_ > MAX_EVENTS_PER_VISIT) return;"
-            if (firstActionMs_ < 0) firstActionMs_ = ev.ms - visitStartMs_;
-            if (ev.type == EvType::Read)      visitReads_++;
-            if (ev.type == EvType::Subscribe) visitSubs_++;
-            if (ev.type == EvType::Write && ++visitWrites_ == 1 &&
-                !UIContext::isAngryTaskRunning.load()) {
-                xTaskCreate(showAngryExpressionTask, "hpAngry", 4096, nullptr, 1,
-                            &UIContext::angryTaskHandle);
-            }
-
+            uiEvents_.fetch_or(UI_REFRESH);
+            kicked_ = true;      // no time limit until the next Connect is processed
             return;
         }
         case EvType::ScanRequest: {
@@ -508,14 +491,9 @@ static void handle(const Event& ev) {
 
             if (isNew) {
                 logLine(String("NEW SCANNER ") + ev.addr + " (" + addrKind(ev) + ")");
-                if (!faceBusy()) {
-                    strlcpy(UIContext::glassesBubbleText, "New scanner!",
-                            sizeof(UIContext::glassesBubbleText));
-                    xTaskCreate(showGlassesExpressionTask, "hpScan", 4096, nullptr, 1,
-                                &UIContext::glassesTaskHandle);
-                }
+                uiEvents_.fetch_or(UI_NEW);
             }
-            refreshUi();
+            uiEvents_.fetch_or(UI_REFRESH);
             return;
         }
     }
@@ -527,6 +505,14 @@ static void handle(const Event& ev) {
     else if (ev.type == EvType::Subscribe) stats_.subscribes++;
     stats_.lastEventMs = now;
     portEXIT_CRITICAL(&mux_);
+
+    if (firstActionMs_ < 0) firstActionMs_ = ev.ms - visitStartMs_;
+    if (ev.type == EvType::Read)      visitReads_++;
+    if (ev.type == EvType::Subscribe) visitSubs_++;
+    if (ev.type == EvType::Write && ++visitWrites_ == 1) {
+        uiEvents_.fetch_or(UI_WRITE);
+    }
+    uiEvents_.fetch_or(UI_REFRESH);
 
     if (++visitEvents_ > MAX_EVENTS_PER_VISIT) return;
 
@@ -563,6 +549,7 @@ bool begin() {
     if (!server_ || !queue_) return false;
 
     xQueueReset(queue_);
+    kicked_ = true;
     visitor_.store(NO_CONN);
     liveConns_.store(0);
     droppedEvents_.store(0, std::memory_order_relaxed);

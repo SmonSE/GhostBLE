@@ -13,6 +13,9 @@
 // ---------------------------------------------------------------------------
 namespace Honeypot {
 
+enum UiEvent : uint8_t { UI_REFRESH = 1, UI_NEW = 2, UI_CONNECT = 4, UI_WRITE = 8 };
+uint8_t takeUiEvents();
+
 struct Stats {
     uint32_t connections      = 0;
     uint32_t reads            = 0;
