@@ -390,7 +390,7 @@ void showGlassesExpressionTask(void* parameter) {
         vTaskDelete(NULL);
     }
     UIContext::isGlassesTaskRunning.store(true);
-    
+
     if (ScanContext::scannerSource.load() == ScannerSource::HONEYPOT) {
     drawOverlay(nibblesHoneyGlasses, NIBBLESHONEYGLASSES_WIDTH, NIBBLESHONEYGLASSES_HEIGHT, 76, 52);
     } else {
@@ -444,16 +444,11 @@ void showHoneypotUi(uint8_t ev) {
         ApproachView::isOpen() || FileManagerView::isOpen() || UIContext::helpOverlayVisible ||
         ConnectedDeviceView::isOpen() || GattConsoleView::isOpen()) return;
 
-    if (pending & Honeypot::UI_WRITE) {
-        pending &= ~Honeypot::UI_WRITE;
+    if (pending & Honeypot::UI_CONNECT) {
+        pending &= ~Honeypot::UI_CONNECT;
         busyUntil = now + 4500;
         UIExpressionTasks::showIfNotRunning(showAngryExpressionTask, "AngryFace",
             UIContext::isAngryTaskRunning, UIContext::angryTaskHandle, 4096, 5, 1);
-    } else if (pending & Honeypot::UI_CONNECT) {
-        pending &= ~Honeypot::UI_CONNECT;
-        busyUntil = now + 2500;
-        UIExpressionTasks::showIfNotRunning(showThugLifeExpressionTask, "HpThug",
-            UIContext::isThugLifeTaskRunning, UIContext::thugLifeTaskHandle, 4096, 4, 1);
     } else if (pending & Honeypot::UI_NEW) {
         pending &= ~Honeypot::UI_NEW;
         busyUntil = now + 5500;
@@ -463,9 +458,7 @@ void showHoneypotUi(uint8_t ev) {
             UIContext::isGlassesTaskRunning, UIContext::glassesTaskHandle, 4096, 4, 1);
     } else if (now - lastIdle > 6000) {
         lastIdle = now;
-        busyUntil = now + 1500;
-        UIExpressionTasks::showIfNotRunning(showHappyExpressionTask, "HpHappy",
-            UIContext::isHappyTaskRunning, UIContext::happyTaskHandle, 4096, 4, 1);
+        clearSpeechBubble();   
     } else if (pending && now - lastDraw >= 500) {
         pending = 0;
         lastDraw = now;
