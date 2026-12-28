@@ -33,6 +33,7 @@
 #include "assets/nibblesBored.h"
 #include "assets/nibblesBoredLeft.h"
 #include "assets/nibblesMeshtastic.h"
+#include "assets/nibblesHoneyGlasses.h"
 
 #include "infrastructure/gps/gps_manager.h"
 #include "infrastructure/platform/hardware_config.h"
@@ -389,7 +390,12 @@ void showGlassesExpressionTask(void* parameter) {
         vTaskDelete(NULL);
     }
     UIContext::isGlassesTaskRunning.store(true);
-    drawOverlay(nibblesGlasses, NIBBLESGLASSES_WIDTH, NIBBLESGLASSES_HEIGHT, 76, 52);
+    
+    if (ScanContext::scannerSource.load() == ScannerSource::HONEYPOT) {
+    drawOverlay(nibblesHoneyGlasses, NIBBLESHONEYGLASSES_WIDTH, NIBBLESHONEYGLASSES_HEIGHT, 76, 52);
+    } else {
+        drawOverlay(nibblesGlasses, NIBBLESGLASSES_WIDTH, NIBBLESGLASSES_HEIGHT, 76, 52);
+    }
 
     vTaskDelay(pdMS_TO_TICKS(2000));
 
