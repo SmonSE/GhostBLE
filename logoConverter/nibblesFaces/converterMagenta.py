@@ -4,7 +4,7 @@ import os
 def is_magentaish(r, g, b, tolerance=180):
     return abs(r - 255) < tolerance and g < tolerance and abs(b - 255) < tolerance
 
-def convert_png_with_transparency(png_path, output_name="nibbles_front_msh_glasses"):
+def convert_png_with_transparency(png_path, output_name="nibbles_front_honey_glasses"):
     img = Image.open(png_path).convert("RGB")
     img = img.resize((86, 27))
 
@@ -28,4 +28,4 @@ def convert_png_with_transparency(png_path, output_name="nibbles_front_msh_glass
     print(f"#define {output_name.upper()}_HEIGHT {height}")
 
 # Beispielaufruf
-convert_png_with_transparency("nibbles_front_msh_glasses.png", output_name="nibblesMesh")
+convert_png_with_transparency("nibbles_front_honey_glasses.png", output_name="nibblesHoneyGlasses")
