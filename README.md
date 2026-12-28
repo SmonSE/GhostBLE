@@ -253,6 +253,74 @@ With a **LoRa cap on a Cardputer ADV**, GhostBLE can switch its scanner source f
 - **Own log file** — LoRa events are written to `/GhostBLE/lora.log` (toggle **LoRaWan** in the Logging menu).
 - **No GATT logging** — the deep GATT session logger is disabled while the LoRa scanner is active.
 
+### BLE Honeypot Mode
+
+GhostBLE can turn around and act as a **decoy BLE peripheral**: instead of scanning, it advertises a harmless-looking device and logs what visitors do on it.
+
+**Start it**
+
+- **Cardputer:** press `O` (or open the menu and select **Honeypot Mode**), then long press `BtnG0`
+- **M5StickS3:** open the menu, select **Honeypot Mode**, close the menu, then long press `BtnA`
+
+Scanning must be stopped before switching modes. While in honeypot mode, the menu only shows the relevant entries: **Switch Device**, **Back to BLE Mode**, help, log files and display settings.
+
+**Decoy profiles** (cycle with **Switch Device** while the honeypot is stopped):
+
+| Profile | Manufacturer | Appearance |
+|---------|--------------|------------|
+| BT Headphones | Generic Audio | Headphones (`0x0943`) |
+| Smart Watch | Generic Wear | Smartwatch (`0x00C2`) |
+| Smart Lock | Generic Home | Door Lock (`0x0708`) |
+| Temp Sensor | Generic IoT | Temperature Sensor (`0x0543`) |
+
+**Advertising:** two extended advertising instances run in parallel. One is a scannable, non-connectable beacon named `GhostBLE`, the other is the connectable decoy.
+
+**GATT services**
+
+| Service | Characteristic | Access |
+|---------|----------------|--------|
+| Device Information `0x180A` | Manufacturer `0x2A29`, Model `0x2A24` | Read |
+| Battery `0x180F` | Battery Level `0x2A19` | Read, Notify |
+| GhostBLE `47485354-0001-4000-8000-000000000001` | Message `...0002` (says it is a honeypot) | Read |
+| | Note `...0003` | Read, Write |
+| | Notify `...0004` | Read, Notify |
+| | Control Point `...0005` | Write |
+
+**Guard rails:** one visitor at a time, visits are limited to 30 seconds, only the first 20 bytes of a write are kept, at most 40 events per visit are logged, and the note is reset after each visit.
+
+**What gets logged**
+
+- New scanners (each address once per session) and their address type
+- Connect / disconnect with reason, duration and connection parameters (MTU, interval, latency, timeout)
+- Signal strength and the visitor's GAP Appearance (Phone, Computer, Watch, ...), if it offers one
+- Every read, write and subscribe; written values as printable text and as hex
+- A verdict (`writer`, `subscriber`, `reader`, `connect only`) and a rough pace estimate (manual or automated)
+
+```
+[HP] 9s ===== HONEYPOT START (BT Headphones) =====
+[HP] 217s CONNECT xx:xx:xx:xx:xx:xx (private resolvable)
+[HP] 218s READ manufacturer
+[HP] 218s RSSI -38 dBm
+[HP] 219s DEVICE category: Phone (0x40)
+[HP] 233s WRITE note len=2 stored=2 ".:"
+[HP] 233s HEX DA 3A
+[HP] 244s VERDICT writer r=5 w=1 s=0 first=929ms
+[HP] 244s PACE manual steps likely
+```
+
+**On the display:** visits (`Vis`), active scanners (`Act`), scan requests per second (`Rate`) and unique scanners (`Dev`). NibBLEs wears honeycomb glasses for new scanners and reacts to connects and writes.
+
+**Good to know**
+
+- The decoy does not appear in the iOS Bluetooth settings. Use nRF Connect or LightBlue to see it.
+- Phones use rotating private addresses, so the number of addresses is not the number of devices.
+- Appearance, verdict and pace are hints, not identification.
+
+> [!IMPORTANT]
+> The honeypot records data from other people's devices. MAC addresses and written values can be personal data (e.g. under the GDPR). Only run it where you are allowed to, keep logs no longer than needed and redact addresses before sharing.
+
+---
+
 ### Logging
 
 All findings are written to per-category log files on the SD card (Cardputer, or M5StickS3 with the external reader). Serial output (115200 baud) is available for debugging and disabled in the default configuration.
@@ -317,6 +385,7 @@ Open the menu with **M** (Cardputer) or a long press on **BtnB** (M5StickS3). Al
 |---------|-------|-------------|
 | Help | Show Help | Help overlay with the key bindings |
 | File Manager | Manage Log Files | Browse and manage the files on the SD card |
+| Honeypot | Honeypot Mode, Switch Device, Back to BLE Mode | Decoy peripheral, see [BLE Honeypot Mode](#ble-honeypot-mode) |
 | Connected Devices | View Connected Devices | Devices GhostBLE connected to; start a deep GATT log (Cardputer) |
 | Suspicious Devices | View Sus Device List | Everything flagged so far; hand a device over to Finder Mode |
 | Device Finder | Find Device | RSSI radar for a single device |
@@ -379,6 +448,7 @@ NibBLEs is the on-screen mascot with context-sensitive expressions and speech bu
 | **I** | Image / screenshot |
 | **L** | Switch to the LoRa scanner (LoRa cap required) |
 | **M** | Main Menu with all settings |
+| **O** | Toggle honeypot mode (scan stopped) |
 | **P** | Pointer in log file |
 | **R** | Research mode |
 | **S** | Scan mode (FOCUS / BAL / AGGR) |
