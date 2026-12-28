@@ -36,6 +36,7 @@ extern void toggleWardriving();
 extern void switchGPSSource();
 extern void onLongPress();
 extern void showHelpOverlay();
+extern void switchHoneypotMode();
 
 namespace MenuController {
 
@@ -265,6 +266,10 @@ static void buildItems() {
                 buildItems();              // neuen Namen anzeigen
             },
             Honeypot::currentProfile());
+        action("Back to BLE Mode", []() {
+                MenuController::close();
+                switchHoneypotMode();
+            });
 
         section("DISPLAY");
 #if defined(M5STICKS3)
@@ -272,6 +277,13 @@ static void buildItems() {
 #endif
         slider("Brightness", brightness_, 10, 255, 17, applyBrightness);
         return;
+    }
+    if (source == ScannerSource::BLE) {
+        section("HONEYPOT");
+        action("Honeypot Mode", []() {
+            MenuController::close();
+            switchHoneypotMode();
+        });
     }
 
     // im buildItems():
