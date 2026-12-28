@@ -32,3 +32,4 @@ void nibblesSpeechShowCustom(const char* message);
 void drawThoughtBubble(const char* message, int x0, int y0);
 
 const char* nibblesSpeechRandomCurse();
+const char* nibblesSpeechRandomHoney();

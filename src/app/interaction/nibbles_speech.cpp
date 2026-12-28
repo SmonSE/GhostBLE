@@ -136,8 +136,21 @@ static const char* levelUpMessages[] = {
 };
 static const int levelUpMessageCount = sizeof(levelUpMessages) / sizeof(levelUpMessages[0]);
 
-// --- Timing ---
+static const char* honeypotMessages[] = {
+    "Fresh nibble!",
+    "I smell a sniff",
+    "Ooh, a visitor?",
+    "Honey's ready",
+    "Come closer...",
+    "I see you ;)",
+    "Bzz bzz, hello",
+    "Sniff sniff...",
+    "Who goes there?",
+    "Sweet, a scan!"
+};
+static const int honeypotMessageCount = sizeof(honeypotMessages) / sizeof(honeypotMessages[0]);
 
+// --- Timing ---
 static unsigned long lastEventTime = 0;
 static unsigned long lastSpeechTime = 0;
 
@@ -170,6 +183,10 @@ static const int curseMessageCount = sizeof(curseMessages) / sizeof(curseMessage
 
 const char* nibblesSpeechRandomCurse() {
     return pickRandom(curseMessages, curseMessageCount);
+}
+
+const char* nibblesSpeechRandomHoney() {
+    return pickRandom(honeypotMessages, honeypotMessageCount);
 }
 
 void nibblesSpeechBegin() {

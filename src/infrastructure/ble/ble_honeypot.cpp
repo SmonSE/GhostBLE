@@ -6,10 +6,11 @@
 #include <cstring>
 
 #include "infrastructure/logging/logger.h"
+#include "core/parsing/appearance_parser.h"
 #include "app/interaction/nibbles_speech.h"
-#include "ui/expression/show_expression.h"
 #include "app/context/ui_context.h"
 #include "app/context/scan_context.h"
+#include "ui/expression/show_expression.h"
 
 
 // NOTE: written against the NimBLE-Arduino 2.x API (NimBLEConnInfo callbacks).
@@ -78,6 +79,7 @@ static NimBLECharacteristic* modelChr_   = nullptr;
 static NimBLECharacteristic* batteryChr_ = nullptr;
 static NimBLECharacteristic* controlChr_ = nullptr;
 
+static bool probed_                      = true;
 static bool advertisingConfigured_       = false;
 static bool                built_        = false;
 static std::atomic<bool>   running_{false};
@@ -406,6 +408,18 @@ static const char* addrKind(const Event& ev) {
     }
 }
 
+static void probeVisitor(uint16_t h) {
+    NimBLEClient* client = server_->getClient(h);   // uses the existing connection
+    if (!client) return;
+    NimBLERemoteService* gap = client->getService("1800");
+    NimBLERemoteCharacteristic* chr = gap ? gap->getCharacteristic("2A01") : nullptr;
+    NimBLEAttValue v;
+    if (chr) v = chr->readValue();
+    if (v.size() < 2) { logLine("DEVICE category: not available"); return; }
+    const uint16_t a = v.data()[0] | (v.data()[1] << 8);
+    logLine("DEVICE category: " + getAppearanceName(a) + " (0x" + String(a, HEX) + ")");
+}
+
 static void handle(const Event& ev) {
     const uint32_t now = millis();
 
@@ -425,6 +439,7 @@ static void handle(const Event& ev) {
             visitReads_ = visitWrites_ = visitSubs_ = 0;
             visitStartMs_  = ev.ms;
             firstActionMs_ = -1;
+            probed_ = false; 
             uiEvents_.fetch_or(UI_CONNECT);
             return;
         }
@@ -449,8 +464,12 @@ static void handle(const Event& ev) {
                     " first=" + (firstActionMs_ < 0 ? String("-") : String(firstActionMs_) + "ms"));
             if (noteChr_) noteChr_->setValue("Write a note, GhostBLE logs it.");
 
+            if (firstActionMs_ >= 0)
+                logLine(firstActionMs_ > 1500 ? "PACE likely manual" : "PACE likely automated");
+
             uiEvents_.fetch_or(UI_REFRESH);
-            kicked_ = true;      // no time limit until the next Connect is processed
+            kicked_ = true;
+            probed_ = true;
             return;
         }
         case EvType::ScanRequest: {
@@ -606,6 +625,12 @@ void update() {
         if (!startAdvertising()) {
             logLine("WARNING: advertising restart failed");
         }
+    }
+
+    const uint16_t v = visitor_.load();
+    if (v != NO_CONN && !probed_ && millis() - connectMs_ > 1000) {
+        probed_ = true;
+        probeVisitor(v);
     }
 
     // Limit the length of a visit

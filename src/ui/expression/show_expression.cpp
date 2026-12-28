@@ -452,7 +452,7 @@ void showHoneypotUi(uint8_t ev) {
     } else if (pending & Honeypot::UI_NEW) {
         pending &= ~Honeypot::UI_NEW;
         busyUntil = now + 5500;
-        strlcpy(UIContext::glassesBubbleText, "New scanner!",
+        strlcpy(UIContext::glassesBubbleText, nibblesSpeechRandomHoney(),
                 sizeof(UIContext::glassesBubbleText));
         UIExpressionTasks::showIfNotRunning(showGlassesExpressionTask, "BLEGlasses",
             UIContext::isGlassesTaskRunning, UIContext::glassesTaskHandle, 4096, 4, 1);
