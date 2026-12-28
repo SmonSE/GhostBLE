@@ -69,6 +69,21 @@ struct Event {
     uint32_t ms;
 };
 
+struct Profile {
+    const char* name;        // max. 16 Zeichen, passt in die Sprechblase
+    const char* maker;
+    uint16_t    appearance;
+};
+
+static const Profile PROFILES[] = {
+    { "BT Headphones", "Generic Audio", 0x0943 },
+    { "Smart Watch",   "Generic Wear",  0x00C2 },
+    { "Smart Lock",    "Generic Home",  0x0708 },
+    { "Temp Sensor",   "Generic IoT",   0x0543 },
+};
+static constexpr uint8_t PROFILE_COUNT = sizeof(PROFILES) / sizeof(PROFILES[0]);
+static uint8_t profile_ = 0;
+
 static QueueHandle_t       queue_        = nullptr;
 static NimBLEServer*       server_       = nullptr;
 static NimBLECharacteristic* disChr_     = nullptr;
@@ -79,6 +94,7 @@ static NimBLECharacteristic* modelChr_   = nullptr;
 static NimBLECharacteristic* batteryChr_ = nullptr;
 static NimBLECharacteristic* controlChr_ = nullptr;
 
+static std::atomic<int> pairState_{-1};
 static bool probed_                      = true;
 static bool advertisingConfigured_       = false;
 static bool                built_        = false;
@@ -98,6 +114,8 @@ static bool     kicked_       = false;
 static int      visitReads_ = 0, visitWrites_ = 0, visitSubs_ = 0;
 static uint32_t visitStartMs_ = 0;
 static int32_t  firstActionMs_ = -1;
+static uint32_t lastActionMs_ = 0;
+static int      slowGaps_     = 0;
 
 static std::atomic<bool> restartAdvertising_{false};
 
@@ -224,6 +242,11 @@ class ServerCb : public NimBLEServerCallbacks {
     void onMTUChange(uint16_t mtu, NimBLEConnInfo& info) override {
         if (visitor_.load() == info.getConnHandle()) visitorMtu_.store(mtu);
     }
+
+    void onAuthenticationComplete(NimBLEConnInfo& info) override {
+        if (visitor_.load() == info.getConnHandle())
+            pairState_.store(info.isEncrypted() ? 1 : 0);
+    }
 };
 
 class ChrCb : public NimBLECharacteristicCallbacks {
@@ -285,11 +308,11 @@ static void buildServerOnce() {
     NimBLEService* dis = server_->createService("180A");
 
     disChr_ = dis->createCharacteristic("2A29", NIMBLE_PROPERTY::READ);   // manufacturer name
-    disChr_->setValue(MANU_NAME);
+    disChr_->setValue(PROFILES[profile_].maker);
     disChr_->setCallbacks(&chrCb_);
 
     modelChr_ = dis->createCharacteristic("2A24", NIMBLE_PROPERTY::READ);
-    modelChr_->setValue(ADV_NAME);
+    modelChr_->setValue(PROFILES[profile_].name);
     modelChr_->setCallbacks(&chrCb_);
 
     NimBLEService* bat = server_->createService("180F");
@@ -339,7 +362,8 @@ static bool startAdvertising() {
 
         NimBLEExtAdvertisement honeypot;
         honeypot.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
-        honeypot.setName(ADV_NAME);
+        honeypot.setName(PROFILES[profile_].name);
+        honeypot.setAppearance(PROFILES[profile_].appearance);
         honeypot.setLegacyAdvertising(true);
         honeypot.setConnectable(true);
         honeypot.setScannable(true);
@@ -427,6 +451,8 @@ static void handle(const Event& ev) {
         case EvType::Connect: {
             connectMs_   = now;
             visitEvents_ = 0;
+            lastActionMs_ = ev.ms;
+            slowGaps_     = 0;
             kicked_      = false;
             portENTER_CRITICAL(&mux_);
             stats_.connections++;
@@ -465,7 +491,7 @@ static void handle(const Event& ev) {
             if (noteChr_) noteChr_->setValue("Write a note, GhostBLE logs it.");
 
             if (firstActionMs_ >= 0)
-                logLine(firstActionMs_ > 1500 ? "PACE likely manual" : "PACE likely automated");
+                logLine(slowGaps_ > 0 ? "PACE manual steps likely" : "PACE burst only, likely automated");
 
             uiEvents_.fetch_or(UI_REFRESH);
             kicked_ = true;
@@ -526,6 +552,8 @@ static void handle(const Event& ev) {
     portEXIT_CRITICAL(&mux_);
 
     if (firstActionMs_ < 0) firstActionMs_ = ev.ms - visitStartMs_;
+    if (ev.ms - lastActionMs_ > 1500) slowGaps_++;
+    lastActionMs_ = ev.ms;
     if (ev.type == EvType::Read)      visitReads_++;
     if (ev.type == EvType::Subscribe) visitSubs_++;
     if (ev.type == EvType::Write && ++visitWrites_ == 1) {
@@ -543,6 +571,13 @@ static void handle(const Event& ev) {
                 " len=" + String(ev.originalLen) +
                 " stored=" + String(ev.len) +
                 " \"" + printable(ev.data, ev.len) + "\"");
+        String hex;
+        for (uint8_t i = 0; i < ev.len; i++) {
+            char b[4];
+            snprintf(b, sizeof(b), "%02X ", ev.data[i]);
+            hex += b;
+        }
+        logLine("HEX " + hex);       
     } else if (ev.type == EvType::Subscribe) {
         logLine(String("SUBSCRIBE ") + chrName(ev.chr));
         if (notifyChr_) {                    // greet the subscriber once
@@ -565,6 +600,9 @@ bool begin() {
 
     NimBLEDevice::getScan()->stop();         // the scanner must not run now
     buildServerOnce();
+    disChr_->setValue(PROFILES[profile_].maker);
+    modelChr_->setValue(PROFILES[profile_].name);
+
     if (!server_ || !queue_) return false;
 
     xQueueReset(queue_);
@@ -579,12 +617,15 @@ bool begin() {
     memset(scanRateBuckets_, 0xFF, sizeof(scanRateBuckets_));
     portEXIT_CRITICAL(&mux_);
 
+    logForce(LOG_HONEYPOT, "\n");
+
     if (!startAdvertising()) {
         logLine("advertising failed to start");
         return false;
     }
     running_.store(true);
-    logLine(String("===== HONEYPOT START (") + ADV_NAME + ") =====");
+    logLine(String("===== HONEYPOT START (") + PROFILES[profile_].name + ") =====");
+
     return true;
 }
 
@@ -617,6 +658,9 @@ void update() {
     if (!running_.load()) return;
     drain();
 
+    const int p = pairState_.exchange(-1);
+    if (p >= 0) logLine(p ? "PAIRING completed (encrypted)" : "PAIRING failed");
+
     if (running_.load(std::memory_order_relaxed) &&
         restartAdvertising_.exchange(false, std::memory_order_relaxed)) {
 
@@ -630,6 +674,8 @@ void update() {
     const uint16_t v = visitor_.load();
     if (v != NO_CONN && !probed_ && millis() - connectMs_ > 1000) {
         probed_ = true;
+        int8_t rssi = 0;
+        if (ble_gap_conn_rssi(v, &rssi) == 0) logLine("RSSI " + String(rssi) + " dBm");
         probeVisitor(v);
     }
 
@@ -643,6 +689,18 @@ void update() {
 }
 
 bool isRunning() { return running_.load(); }
+
+const char* currentProfile() {
+    return PROFILES[profile_].name;
+}
+
+const char* nextProfile() {
+    if (!running_.load()) {
+        profile_ = (profile_ + 1) % PROFILE_COUNT;
+        advertisingConfigured_ = false;      // beim nächsten Start neu aufbauen
+    }
+    return PROFILES[profile_].name;
+}
 
 Stats getStats() {
     Stats copy;

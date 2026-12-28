@@ -10,6 +10,8 @@
 #include "app/context/globals.h"
 #include "app/context/device_finder.h"
 
+#include "infrastructure/ble/ble_honeypot.h"
+
 #include "config/menu_settings.h"
 
 #include "config/ui_config.h"
@@ -253,6 +255,24 @@ static void buildItems() {
         MenuController::closeSilent();
         FileManagerView::open();
     });
+
+    // ── HONEYPOT: nur das Nötige, dann fertig ────────────────
+    if (source == ScannerSource::HONEYPOT) {
+        section("HONEYPOT");
+        action(Honeypot::isRunning() ? "Device (stop first)" : "Switch Device",
+            []() {
+                Honeypot::nextProfile();   // wechselt nur bei gestopptem Honeypot
+                buildItems();              // neuen Namen anzeigen
+            },
+            Honeypot::currentProfile());
+
+        section("DISPLAY");
+#if defined(M5STICKS3)
+        action("Display Sleep", toggleDisplaySleep);
+#endif
+        slider("Brightness", brightness_, 10, 255, 17, applyBrightness);
+        return;
+    }
 
     // im buildItems():
 #if HAS_KEYBOARD
