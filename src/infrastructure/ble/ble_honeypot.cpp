@@ -20,8 +20,6 @@
 namespace Honeypot {
 
 // ── Configuration ──────────────────────────────────────────────────────────
-static const char* ADV_NAME        = "JBL TUNE 510BT";  // a common device name to lure in visitors
-static const char* MANU_NAME       = "Harman International";  // a common device name to lure in visitors
 static const char* SVC_UUID        = "47485354-0001-4000-8000-000000000001";  // "GHST"
 static const char* CHR_MSG_UUID    = "47485354-0002-4000-8000-000000000001";
 static const char* CHR_NOTE_UUID   = "47485354-0003-4000-8000-000000000001";
@@ -355,7 +353,7 @@ static bool startAdvertising() {
     if (!advertisingConfigured_) {
 
         NimBLEExtAdvertisement discovery;
-        discovery.setName("GhostBLE");
+        discovery.setName("Unknown");
         discovery.setScannable(true);
         discovery.setConnectable(false);
         discovery.enableScanRequestCallback(true);
@@ -367,6 +365,7 @@ static bool startAdvertising() {
         honeypot.setLegacyAdvertising(true);
         honeypot.setConnectable(true);
         honeypot.setScannable(true);
+        honeypot.enableScanRequestCallback(true);
 
         NimBLEExtAdvertisement honeypotScanResponse;
         honeypotScanResponse.setCompleteServices(NimBLEUUID(SVC_UUID));
@@ -383,15 +382,12 @@ static bool startAdvertising() {
         if (!discoveryConfigured ||
             !honeypotConfigured ||
             !scanResponseConfigured) {
-            logForce(LOG_HONEYPOT,
-                "[HP] Advertising configuration FAILED");
+            logForce(LOG_HONEYPOT, "[HP] Advertising configuration FAILED");
             return false;
         }
-
         advertisingConfigured_ = true;
 
-        logForce(LOG_HONEYPOT,
-            "[HP] Advertising configuration SUCCESS");
+        logForce(LOG_HONEYPOT, "[HP] Advertising configuration SUCCESS");
     }
 
     // Restart existing instances without clearing their configuration.
@@ -432,16 +428,60 @@ static const char* addrKind(const Event& ev) {
     }
 }
 
+static void readDeviceInfo(
+    NimBLEClient* client,
+    const char* uuid,
+    const char* label
+) {
+    NimBLERemoteService* service =
+        client->getService("180A");
+
+    if (!service) return;
+
+    NimBLERemoteCharacteristic* chr =
+        service->getCharacteristic(uuid);
+
+    if (!chr) return;
+
+    NimBLEAttValue value = chr->readValue();
+
+    if (value.size() > 0) {
+        logLine(
+            String("DEVICE ") + label + ": " +
+            String(value.c_str())
+        );
+    }
+}
+
 static void probeVisitor(uint16_t h) {
     NimBLEClient* client = server_->getClient(h);   // uses the existing connection
     if (!client) return;
     NimBLERemoteService* gap = client->getService("1800");
+    if (!gap) {
+        logLine("DEVICE GAP service: not available");
+        return;
+    }
+    NimBLERemoteCharacteristic* nameChr = gap ? gap->getCharacteristic("2A00") : nullptr;
+    if (nameChr) {
+        NimBLEAttValue nameValue = nameChr->readValue();
+        if (nameValue.size() > 0) {
+            logLine("DEVICE name: " + String(nameValue.c_str()));
+        }
+    }
     NimBLERemoteCharacteristic* chr = gap ? gap->getCharacteristic("2A01") : nullptr;
     NimBLEAttValue v;
     if (chr) v = chr->readValue();
     if (v.size() < 2) { logLine("DEVICE category: not available"); return; }
     const uint16_t a = v.data()[0] | (v.data()[1] << 8);
     logLine("DEVICE category: " + getAppearanceName(a) + " (0x" + String(a, HEX) + ")");
+
+    // Device Information Service (0x180A)
+    readDeviceInfo(client, "2A29", "manufacturer");
+    readDeviceInfo(client, "2A24", "model");
+    readDeviceInfo(client, "2A25", "serial");
+    readDeviceInfo(client, "2A26", "firmware");
+    readDeviceInfo(client, "2A27", "hardware");
+    readDeviceInfo(client, "2A28", "software");
 }
 
 static void handle(const Event& ev) {
