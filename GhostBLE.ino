@@ -134,6 +134,7 @@ void scanTask(void* parameter) {
 
     // ---- Honeypot start/stop ----
     if (enabled && honeypotMode && !honeypotRunning) {
+      delay(500);  // brief delay to avoid race conditions with BLE stack
       honeypotRunning = Honeypot::begin();
       if (!honeypotRunning) {
         LOG(LOG_SYSTEM, "Honeypot start failed - back to BLE");
