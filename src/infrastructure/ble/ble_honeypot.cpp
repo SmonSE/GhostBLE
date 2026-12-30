@@ -4,6 +4,7 @@
 #include <NimBLEDevice.h>
 #include <atomic>
 #include <cstring>
+#include <string>
 
 #include "infrastructure/logging/logger.h"
 #include "core/parsing/appearance_parser.h"
@@ -11,6 +12,8 @@
 #include "app/context/ui_context.h"
 #include "app/context/scan_context.h"
 #include "ui/expression/show_expression.h"
+
+#include "nimble/nimble/host/services/gap/include/services/gap/ble_svc_gap.h"
 
 
 // NOTE: written against the NimBLE-Arduino 2.x API (NimBLEConnInfo callbacks).
@@ -50,7 +53,11 @@ enum class ChrId : uint8_t {
     Note,
     Notify,
     Battery,
-    Control
+    Control,
+    HeartRate,
+    Temperature,
+    LockState,
+    LockCmd
 };
 
 struct Event {
@@ -68,22 +75,24 @@ struct Event {
 };
 
 struct Profile {
-    const char* name;        // max. 16 Zeichen, passt in die Sprechblase
+    const char* name;
     const char* maker;
     uint16_t    appearance;
+    uint8_t     battery;
 };
 
 static const Profile PROFILES[] = {
-    { "BT Headphones", "Generic Audio", 0x0943 },
-    { "Smart Watch",   "Generic Wear",  0x00C2 },
-    { "Smart Lock",    "Generic Home",  0x0708 },
-    { "Temp Sensor",   "Generic IoT",   0x0543 },
+    { "BT Headphones", "Generic Audio", 0x0943, 64 },
+    { "Smart Watch",   "Generic Wear",  0x00C2, 47 },
+    { "Smart Lock",    "Generic Home",  0x0708, 81 },
+    { "Temp Sensor",   "Generic IoT",   0x0543, 93 },
 };
+
 static constexpr uint8_t PROFILE_COUNT = sizeof(PROFILES) / sizeof(PROFILES[0]);
 static uint8_t profile_ = 0;
 
-static QueueHandle_t       queue_        = nullptr;
-static NimBLEServer*       server_       = nullptr;
+static QueueHandle_t         queue_      = nullptr;
+static NimBLEServer*         server_     = nullptr;
 static NimBLECharacteristic* disChr_     = nullptr;
 static NimBLECharacteristic* msgChr_     = nullptr;
 static NimBLECharacteristic* noteChr_    = nullptr;
@@ -92,16 +101,29 @@ static NimBLECharacteristic* modelChr_   = nullptr;
 static NimBLECharacteristic* batteryChr_ = nullptr;
 static NimBLECharacteristic* controlChr_ = nullptr;
 
+// Profile specific service and characteristics
+static NimBLEService*        profileSvc_   = nullptr;
+static int                   builtProfile_ = -1;
+static NimBLECharacteristic* hrChr_        = nullptr;
+static NimBLECharacteristic* tempChr_      = nullptr;
+static NimBLECharacteristic* lockChr_      = nullptr;
+static NimBLECharacteristic* lockCmdChr_   = nullptr;
+
+static uint8_t     battery_ = 78;
+static uint8_t     bpm_     = 72;
+static int16_t     temp_    = 2150;   // 21,50 °C (Einheit 0,01 °C)
+static std::string oldName_;          // Gerätename vor dem Honeypot
+
 static std::atomic<int> pairState_{-1};
-static bool probed_                      = true;
-static bool advertisingConfigured_       = false;
-static bool                built_        = false;
-static std::atomic<bool>   running_{false};
+static bool probed_                = true;
+static bool advertisingConfigured_ = false;
+static bool built_                 = false;
+static std::atomic<bool>     running_{false};
 static std::atomic<uint16_t> visitor_{NO_CONN};   // accepted visitor, NO_CONN = none
-static std::atomic<int>    liveConns_{0};
+static std::atomic<int>      liveConns_{0};
 static std::atomic<uint32_t> droppedEvents_{0};
 static std::atomic<uint16_t> visitorMtu_{23};
-static std::atomic<uint8_t> uiEvents_{0};
+static std::atomic<uint8_t>  uiEvents_{0};
 
 uint8_t takeUiEvents() { return uiEvents_.exchange(0); }
 
@@ -155,19 +177,27 @@ static ChrId idOf(NimBLECharacteristic* c) {
     if (c == notifyChr_)  return ChrId::Notify;
     if (c == batteryChr_) return ChrId::Battery;
     if (c == controlChr_) return ChrId::Control;
+    if (c == hrChr_)      return ChrId::HeartRate;
+    if (c == tempChr_)    return ChrId::Temperature;
+    if (c == lockChr_)    return ChrId::LockState;
+    if (c == lockCmdChr_) return ChrId::LockCmd;
     return ChrId::Other;
 }
 
 static const char* chrName(ChrId id) {
     switch (id) {
-        case ChrId::DeviceInfo: return "manufacturer";
-        case ChrId::Model:      return "model";
-        case ChrId::Message:    return "message";
-        case ChrId::Note:       return "note";
-        case ChrId::Notify:     return "notify";
-        case ChrId::Battery:    return "battery";
-        case ChrId::Control:    return "control point";
-        default:                return "other";
+        case ChrId::DeviceInfo:  return "manufacturer";
+        case ChrId::Model:       return "model";
+        case ChrId::Message:     return "message";
+        case ChrId::Note:        return "note";
+        case ChrId::Notify:      return "notify";
+        case ChrId::Battery:     return "battery";
+        case ChrId::Control:     return "control point";
+        case ChrId::HeartRate:   return "heart rate";
+        case ChrId::Temperature: return "temperature";
+        case ChrId::LockState:   return "lock state";
+        case ChrId::LockCmd:     return "UNLOCK attempt";
+        default:                 return "other";
     }
 }
 
@@ -294,29 +324,77 @@ class ChrCb : public NimBLECharacteristicCallbacks {
 static ServerCb serverCb_;
 static ChrCb    chrCb_;
 
+// ── Profile specific services ──────────────────────────────────────────────
+static void buildProfileServices() {
+    hrChr_ = tempChr_ = lockChr_ = lockCmdChr_ = nullptr;
+    profileSvc_ = nullptr;
+
+    switch (PROFILES[profile_].appearance) {
+    case 0x00C2: {   // Smart Watch: Heart Rate Service
+        NimBLEService* hr = server_->createService("180D");
+        profileSvc_ = hr;
+
+        hrChr_ = hr->createCharacteristic("2A37", NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ);
+        const uint8_t val[2] = { 0x06, bpm_ };   // uint8-Format, Hautkontakt erkannt
+        hrChr_->setValue(val, sizeof(val));
+        hrChr_->setCallbacks(&chrCb_);
+
+        NimBLECharacteristic* loc = hr->createCharacteristic("2A38", NIMBLE_PROPERTY::READ);
+        const uint8_t wrist = 2;
+        loc->setValue(&wrist, 1);
+        loc->setCallbacks(&chrCb_);
+        break;
+    }
+    case 0x0543: {   // Temp Sensor: Environmental Sensing
+        NimBLEService* env = server_->createService("181A");
+        profileSvc_ = env;
+
+        tempChr_ = env->createCharacteristic("2A6E", NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+        const uint8_t val[2] = { uint8_t(temp_ & 0xFF), uint8_t(temp_ >> 8) };
+        tempChr_->setValue(val, sizeof(val));
+        tempChr_->setCallbacks(&chrCb_);
+        break;
+    }
+    case 0x0708: {   // Smart Lock: kein gängiger Standard-Service, daher eigene UUIDs
+        NimBLEService* lock = server_->createService("47485354-0100-4000-8000-000000000001");
+        profileSvc_ = lock;
+
+        lockChr_ = lock->createCharacteristic("47485354-0101-4000-8000-000000000001",
+                                              NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+        const uint8_t locked = 1;
+        lockChr_->setValue(&locked, 1);
+        lockChr_->setCallbacks(&chrCb_);
+
+        // Köder: Unlock-Versuche loggen, nichts ausführen
+        lockCmdChr_ = lock->createCharacteristic("47485354-0102-4000-8000-000000000001",
+                                                 NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+        lockCmdChr_->setCallbacks(&chrCb_);
+        break;
+    }
+    default:         // Headphones: der Battery Service reicht
+        break;
+    }
+}
+
 // ── Server setup (once) ────────────────────────────────────────────────────
 static void buildServerOnce() {
     if (built_) return;
 
     queue_  = xQueueCreate(16, sizeof(Event));
     server_ = NimBLEDevice::createServer();
-    server_->setCallbacks(&serverCb_);
+    server_->setCallbacks(&serverCb_, false);
 
-    // Device Information Service (0x180A)
+    // Device Information Service (0x180A), values are set in applyProfile()
     NimBLEService* dis = server_->createService("180A");
 
     disChr_ = dis->createCharacteristic("2A29", NIMBLE_PROPERTY::READ);   // manufacturer name
-    disChr_->setValue(PROFILES[profile_].maker);
     disChr_->setCallbacks(&chrCb_);
 
     modelChr_ = dis->createCharacteristic("2A24", NIMBLE_PROPERTY::READ);
-    modelChr_->setValue(PROFILES[profile_].name);
     modelChr_->setCallbacks(&chrCb_);
 
     NimBLEService* bat = server_->createService("180F");
     batteryChr_ = bat->createCharacteristic("2A19", NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-    const uint8_t level = 78;
-    batteryChr_->setValue(&level, 1);
     batteryChr_->setCallbacks(&chrCb_);
 
     // GhostBLE service
@@ -337,10 +415,59 @@ static void buildServerOnce() {
     notifyChr_->setCallbacks(&chrCb_);
 
     controlChr_ = svc->createCharacteristic("47485354-0005-4000-8000-000000000001",
-                                        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+                                            NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
     controlChr_->setCallbacks(&chrCb_);
 
     built_ = true;
+}
+
+// Swap the profile service if needed and set all profile values
+static bool applyProfile() {
+    const Profile& p = PROFILES[profile_];
+
+    if (builtProfile_ != profile_) {
+        if (profileSvc_) server_->removeService(profileSvc_, true);
+        buildProfileServices();
+        builtProfile_ = profile_;
+    }
+
+    disChr_->setValue(p.maker);
+    modelChr_->setValue(p.name);
+    battery_ = p.battery;
+    batteryChr_->setValue(&battery_, 1);
+
+    if (!server_->start()) return false;     // baut die GATT-Tabelle bei Änderungen neu
+
+    // erst nach start(), der Reset kann beides überschreiben
+    NimBLEDevice::setDeviceName(p.name);
+    ble_svc_gap_device_appearance_set(p.appearance);
+    return true;
+}
+
+// Let the sensor values drift a little, called from update()
+static void updateProfileValues() {
+    static uint32_t last = 0, lastBat = 0;
+    if (millis() - last < 1000) return;
+    last = millis();
+
+    if (hrChr_) {
+        bpm_ = constrain(bpm_ + int(esp_random() % 5) - 2, 62, 95);
+        const uint8_t val[2] = { 0x06, bpm_ };
+        hrChr_->setValue(val, sizeof(val));
+        hrChr_->notify();
+    }
+    if (tempChr_) {
+        temp_ = constrain(temp_ + int(esp_random() % 11) - 5, 1950, 2350);
+        const uint8_t val[2] = { uint8_t(temp_ & 0xFF), uint8_t(temp_ >> 8) };
+        tempChr_->setValue(val, sizeof(val));
+        tempChr_->notify();
+    }
+    if (millis() - lastBat > 180000 && battery_ > 5) {   // alle 3 min 1 % weniger
+        lastBat = millis();
+        battery_--;
+        batteryChr_->setValue(&battery_, 1);
+        batteryChr_->notify();
+    }
 }
 
 // Version-sensitive part (see note at the top)
@@ -461,14 +588,14 @@ static void probeVisitor(uint16_t h) {
         logLine("DEVICE GAP service: not available");
         return;
     }
-    NimBLERemoteCharacteristic* nameChr = gap ? gap->getCharacteristic("2A00") : nullptr;
+    NimBLERemoteCharacteristic* nameChr = gap->getCharacteristic("2A00");
     if (nameChr) {
         NimBLEAttValue nameValue = nameChr->readValue();
         if (nameValue.size() > 0) {
             logLine("DEVICE name: " + String(nameValue.c_str()));
         }
     }
-    NimBLERemoteCharacteristic* chr = gap ? gap->getCharacteristic("2A01") : nullptr;
+    NimBLERemoteCharacteristic* chr = gap->getCharacteristic("2A01");
     NimBLEAttValue v;
     if (chr) v = chr->readValue();
     if (v.size() < 2) { logLine("DEVICE category: not available"); return; }
@@ -505,7 +632,7 @@ static void handle(const Event& ev) {
             visitReads_ = visitWrites_ = visitSubs_ = 0;
             visitStartMs_  = ev.ms;
             firstActionMs_ = -1;
-            probed_ = false; 
+            probed_ = false;
             uiEvents_.fetch_or(UI_CONNECT);
             return;
         }
@@ -581,6 +708,8 @@ static void handle(const Event& ev) {
             uiEvents_.fetch_or(UI_REFRESH);
             return;
         }
+        default:
+            break;   // read / write / subscribe are handled below
     }
 
     // read / write / subscribe: count always, log only below the flood limit
@@ -617,10 +746,10 @@ static void handle(const Event& ev) {
             snprintf(b, sizeof(b), "%02X ", ev.data[i]);
             hex += b;
         }
-        logLine("HEX " + hex);       
+        logLine("HEX " + hex);
     } else if (ev.type == EvType::Subscribe) {
         logLine(String("SUBSCRIBE ") + chrName(ev.chr));
-        if (notifyChr_) {                    // greet the subscriber once
+        if (ev.chr == ChrId::Notify && notifyChr_) {   // greet the subscriber once
             notifyChr_->setValue(NOTIFY_TEXT);
             notifyChr_->notify();
         }
@@ -640,10 +769,14 @@ bool begin() {
 
     NimBLEDevice::getScan()->stop();         // the scanner must not run now
     buildServerOnce();
-    disChr_->setValue(PROFILES[profile_].maker);
-    modelChr_->setValue(PROFILES[profile_].name);
-
     if (!server_ || !queue_) return false;
+
+    oldName_ = ble_svc_gap_device_name();
+    if (!applyProfile()) {
+        logLine("GATT server failed to start");
+        NimBLEDevice::setDeviceName(oldName_);
+        return false;
+    }
 
     xQueueReset(queue_);
     kicked_ = true;
@@ -661,6 +794,7 @@ bool begin() {
 
     if (!startAdvertising()) {
         logLine("advertising failed to start");
+        NimBLEDevice::setDeviceName(oldName_);
         return false;
     }
     running_.store(true);
@@ -692,11 +826,14 @@ void end() {
             String(s.writes) + " write(s), " +
             String(s.subscribes) + " subscribe(s), " +
             String(s.droppedEvents) + " dropped event(s) =====");
+
+    NimBLEDevice::setDeviceName(oldName_);
 }
 
 void update() {
     if (!running_.load()) return;
     drain();
+    updateProfileValues();
 
     const int p = pairState_.exchange(-1);
     if (p >= 0) logLine(p ? "PAIRING completed (encrypted)" : "PAIRING failed");
