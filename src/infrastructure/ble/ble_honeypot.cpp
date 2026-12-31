@@ -91,6 +91,20 @@ static const Profile PROFILES[] = {
 static constexpr uint8_t PROFILE_COUNT = sizeof(PROFILES) / sizeof(PROFILES[0]);
 static uint8_t profile_ = 0;
 
+struct Cover { const char* name; const char* maker; };
+static const Cover COVERS[] = {          // gleiche Reihenfolge wie PROFILES
+    { "WH-BT20",    "Audiotek" },
+    { "Band 5 Pro", "Fitwell"  },
+    { "SL-200",     "Homesec"  },
+    { "TH-Sensor",  "Sensorix" },
+};
+static bool           stealth_     = true;
+static bool           ghostHidden_ = true;
+static NimBLEService* ghostSvc_    = nullptr;
+
+static const char* devName()  { return stealth_ ? COVERS[profile_].name  : PROFILES[profile_].name;  }
+static const char* devMaker() { return stealth_ ? COVERS[profile_].maker : PROFILES[profile_].maker; }
+
 static QueueHandle_t         queue_      = nullptr;
 static NimBLEServer*         server_     = nullptr;
 static NimBLECharacteristic* disChr_     = nullptr;
@@ -208,7 +222,7 @@ class AdvCb : public NimBLEExtAdvertisingCallbacks {
         NimBLEAddress addr
     ) override {
         // Only track discovery requests for instance 0
-        if (instId != 0) return;
+        // if (instId != 0) return;
 
         Event ev{};
         ev.type = EvType::ScanRequest;
@@ -356,17 +370,21 @@ static void buildProfileServices() {
         break;
     }
     case 0x0708: {   // Smart Lock: kein gängiger Standard-Service, daher eigene UUIDs
-        NimBLEService* lock = server_->createService("47485354-0100-4000-8000-000000000001");
+        NimBLEService* lock = server_->createService(stealth_ ? "9b2f6a10-3c4d-4e8a-b1f7-52d0c8a4e601"
+                                : "47485354-0100-4000-8000-000000000001");
+
         profileSvc_ = lock;
 
-        lockChr_ = lock->createCharacteristic("47485354-0101-4000-8000-000000000001",
+        lockChr_ = lock->createCharacteristic(stealth_ ? "9b2f6a11-3c4d-4e8a-b1f7-52d0c8a4e601"
+                                : "47485354-0101-4000-8000-000000000001",
                                               NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
         const uint8_t locked = 1;
         lockChr_->setValue(&locked, 1);
         lockChr_->setCallbacks(&chrCb_);
 
         // Köder: Unlock-Versuche loggen, nichts ausführen
-        lockCmdChr_ = lock->createCharacteristic("47485354-0102-4000-8000-000000000001",
+        lockCmdChr_ = lock->createCharacteristic(stealth_ ? "9b2f6a12-3c4d-4e8a-b1f7-52d0c8a4e601"
+                                : "47485354-0102-4000-8000-000000000001",
                                                  NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
         lockCmdChr_->setCallbacks(&chrCb_);
         break;
@@ -399,6 +417,7 @@ static void buildServerOnce() {
 
     // GhostBLE service
     NimBLEService* svc = server_->createService(SVC_UUID);
+    ghostSvc_ = svc;
 
     msgChr_ = svc->createCharacteristic(CHR_MSG_UUID, NIMBLE_PROPERTY::READ);
     msgChr_->setValue(MESSAGE_TEXT);
@@ -416,6 +435,7 @@ static void buildServerOnce() {
 
     controlChr_ = svc->createCharacteristic("47485354-0005-4000-8000-000000000001",
                                             NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+
     controlChr_->setCallbacks(&chrCb_);
 
     built_ = true;
@@ -431,15 +451,26 @@ static bool applyProfile() {
         builtProfile_ = profile_;
     }
 
-    disChr_->setValue(p.maker);
-    modelChr_->setValue(p.name);
     battery_ = p.battery;
     batteryChr_->setValue(&battery_, 1);
 
+    if (stealth_ != ghostHidden_) {
+        if (stealth_) {
+            if (!server_->start()) return false;   // erst registrieren, dann verstecken
+            server_->removeService(ghostSvc_, false);
+        } else {
+            server_->addService(ghostSvc_);
+        }
+        ghostHidden_ = stealth_;
+    }
+
+    disChr_->setValue(devMaker());
+    modelChr_->setValue(devName());
+
     if (!server_->start()) return false;     // baut die GATT-Tabelle bei Änderungen neu
 
-    // erst nach start(), der Reset kann beides überschreiben
-    NimBLEDevice::setDeviceName(p.name);
+    NimBLEDevice::setDeviceName(devName());
+
     ble_svc_gap_device_appearance_set(p.appearance);
     return true;
 }
@@ -478,6 +509,8 @@ static bool startAdvertising() {
 
     // Configure advertising instances only once.
     if (!advertisingConfigured_) {
+        adv->removeInstance(0);
+        adv->removeInstance(1);
 
         NimBLEExtAdvertisement discovery;
         discovery.setName("Unknown");
@@ -487,7 +520,12 @@ static bool startAdvertising() {
 
         NimBLEExtAdvertisement honeypot;
         honeypot.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
-        honeypot.setName(PROFILES[profile_].name);
+        honeypot.setName(devName());
+        if (stealth_) {
+            uint64_t mac = ((uint64_t)esp_random() << 32) | esp_random();
+            mac = (mac & 0xFFFFFFFFFFFFULL) | 0xC00000000000ULL;   // random static
+            honeypot.setAddress(NimBLEAddress(mac, BLE_ADDR_RANDOM));
+        }
         honeypot.setAppearance(PROFILES[profile_].appearance);
         honeypot.setLegacyAdvertising(true);
         honeypot.setConnectable(true);
@@ -497,13 +535,13 @@ static bool startAdvertising() {
         NimBLEExtAdvertisement honeypotScanResponse;
         honeypotScanResponse.setCompleteServices(NimBLEUUID(SVC_UUID));
 
-        bool discoveryConfigured =
+        bool discoveryConfigured = 
             adv->setInstanceData(0, discovery);
 
         bool honeypotConfigured =
             adv->setInstanceData(1, honeypot);
 
-        bool scanResponseConfigured =
+        bool scanResponseConfigured = 
             adv->setScanResponseData(1, honeypotScanResponse);
 
         if (!discoveryConfigured ||
@@ -764,7 +802,7 @@ static void drain() {
 // ── Public API ─────────────────────────────────────────────────────────────
 bool begin() {
     if (running_.load()) return true;
-
+    advertisingConfigured_ = false; 
     restartAdvertising_.store(false, std::memory_order_relaxed);
 
     NimBLEDevice::getScan()->stop();         // the scanner must not run now
