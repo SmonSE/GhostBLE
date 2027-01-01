@@ -1,4 +1,5 @@
 #include "ble_honeypot.h"
+#include "honeypot/honeypot_manager.h"
 
 #include <Arduino.h>
 #include <NimBLEDevice.h>
@@ -53,11 +54,7 @@ enum class ChrId : uint8_t {
     Note,
     Notify,
     Battery,
-    Control,
-    HeartRate,
-    Temperature,
-    LockState,
-    LockCmd
+    Control
 };
 
 struct Event {
@@ -68,6 +65,8 @@ struct Event {
     uint8_t  len;           // Number of bytes actually stored
     uint16_t originalLen;   // Original write length
     uint8_t  data[MAX_WRITE_BYTES];
+    bool     redacted = false;
+    char     chrLabel[24] = {};
     char     addr[18];
     uint8_t  addrType;
     uint16_t mtu, interval, latency, timeout;
@@ -81,29 +80,31 @@ struct Profile {
     uint8_t     battery;
 };
 
+// Reihenfolge muss mit ProfileType in honeypot_types.h übereinstimmen.
 static const Profile PROFILES[] = {
-    { "BT Headphones", "Generic Audio", 0x0943, 64 },
-    { "Smart Watch",   "Generic Wear",  0x00C2, 47 },
-    { "Smart Lock",    "Generic Home",  0x0708, 81 },
-    { "Temp Sensor",   "Generic IoT",   0x0543, 93 },
+    { "Smart Lock",       "GhostBLE Home",    0x0708, 81 },
+    { "Fitness Tracker",  "GhostBLE Wear",    0x00C2, 92 },
+    { "Smart Home",       "GhostBLE Living",  0x0000, 87 },
+    { "IoT Gateway",      "GhostBLE Systems",0x0000, 76 },
+    { "BLE Keyboard",     "GhostBLE Input",   0x03C1, 98 },
 };
 
-static constexpr uint8_t PROFILE_COUNT = sizeof(PROFILES) / sizeof(PROFILES[0]);
-static uint8_t profile_ = 0;
+static HoneypotManager profileManager_;
 
 struct Cover { const char* name; const char* maker; };
-static const Cover COVERS[] = {          // gleiche Reihenfolge wie PROFILES
-    { "WH-BT20",    "Audiotek" },
-    { "Band 5 Pro", "Fitwell"  },
-    { "SL-200",     "Homesec"  },
-    { "TH-Sensor",  "Sensorix" },
+static const Cover COVERS[] = {
+    { "SL-200",       "Homesec" },
+    { "FitBand X5",   "Fitwell" },
+    { "HomeHub Mini", "Domora" },
+    { "GW-100",       "NetCore" },
+    { "BT-KB01",      "Keyworks" },
 };
 static bool           stealth_     = true;
 static bool           ghostHidden_ = true;
 static NimBLEService* ghostSvc_    = nullptr;
 
-static const char* devName()  { return stealth_ ? COVERS[profile_].name  : PROFILES[profile_].name;  }
-static const char* devMaker() { return stealth_ ? COVERS[profile_].maker : PROFILES[profile_].maker; }
+static const char* devName()  { return stealth_ ? COVERS[static_cast<uint8_t>(profileManager_.activeType())].name  : PROFILES[static_cast<uint8_t>(profileManager_.activeType())].name;  }
+static const char* devMaker() { return stealth_ ? COVERS[static_cast<uint8_t>(profileManager_.activeType())].maker : PROFILES[static_cast<uint8_t>(profileManager_.activeType())].maker; }
 
 static QueueHandle_t         queue_      = nullptr;
 static NimBLEServer*         server_     = nullptr;
@@ -115,17 +116,7 @@ static NimBLECharacteristic* modelChr_   = nullptr;
 static NimBLECharacteristic* batteryChr_ = nullptr;
 static NimBLECharacteristic* controlChr_ = nullptr;
 
-// Profile specific service and characteristics
-static NimBLEService*        profileSvc_   = nullptr;
-static int                   builtProfile_ = -1;
-static NimBLECharacteristic* hrChr_        = nullptr;
-static NimBLECharacteristic* tempChr_      = nullptr;
-static NimBLECharacteristic* lockChr_      = nullptr;
-static NimBLECharacteristic* lockCmdChr_   = nullptr;
-
-static uint8_t     battery_ = 78;
-static uint8_t     bpm_     = 72;
-static int16_t     temp_    = 2150;   // 21,50 °C (Einheit 0,01 °C)
+static uint8_t     battery_ = 81;
 static std::string oldName_;          // Gerätename vor dem Honeypot
 
 static std::atomic<int> pairState_{-1};
@@ -191,15 +182,12 @@ static ChrId idOf(NimBLECharacteristic* c) {
     if (c == notifyChr_)  return ChrId::Notify;
     if (c == batteryChr_) return ChrId::Battery;
     if (c == controlChr_) return ChrId::Control;
-    if (c == hrChr_)      return ChrId::HeartRate;
-    if (c == tempChr_)    return ChrId::Temperature;
-    if (c == lockChr_)    return ChrId::LockState;
-    if (c == lockCmdChr_) return ChrId::LockCmd;
     return ChrId::Other;
 }
 
-static const char* chrName(ChrId id) {
-    switch (id) {
+static const char* chrName(const Event& ev) {
+    if (ev.chr == ChrId::Other && ev.chrLabel[0]) return ev.chrLabel;
+    switch (ev.chr) {
         case ChrId::DeviceInfo:  return "manufacturer";
         case ChrId::Model:       return "model";
         case ChrId::Message:     return "message";
@@ -207,10 +195,6 @@ static const char* chrName(ChrId id) {
         case ChrId::Notify:      return "notify";
         case ChrId::Battery:     return "battery";
         case ChrId::Control:     return "control point";
-        case ChrId::HeartRate:   return "heart rate";
-        case ChrId::Temperature: return "temperature";
-        case ChrId::LockState:   return "lock state";
-        case ChrId::LockCmd:     return "UNLOCK attempt";
         default:                 return "other";
     }
 }
@@ -297,6 +281,8 @@ class ChrCb : public NimBLECharacteristicCallbacks {
         Event ev{};
         ev.type = EvType::Read;
         ev.chr  = idOf(c);
+        if (const char* label = profileManager_.characteristicName(c))
+            strlcpy(ev.chrLabel, label, sizeof(ev.chrLabel));
         ev.connHandle = info.getConnHandle();
         push(ev);
     }
@@ -306,22 +292,29 @@ class ChrCb : public NimBLECharacteristicCallbacks {
         Event ev{};
         ev.type = EvType::Write;
         ev.chr  = idOf(c);
+        if (const char* label = profileManager_.characteristicName(c))
+            strlcpy(ev.chrLabel, label, sizeof(ev.chrLabel));
         ev.connHandle = info.getConnHandle();
-        const auto v = c->getValue();
 
-        ev.originalLen = v.size() > 0xFFFF
-            ? 0xFFFF
-            : static_cast<uint16_t>(v.size());
-
-        const size_t n = v.size() < MAX_WRITE_BYTES
-            ? v.size()
-            : MAX_WRITE_BYTES;
-
-        if (n > 0) {
-            memcpy(ev.data, v.data(), n);
+        // Confidential inputs (e.g. lock PIN/configuration) are never copied
+        // into the event queue and therefore cannot reach the log.
+        ev.redacted = profileManager_.redactWrite(c);
+        if (ev.redacted) {
+            // Read only the length, then clear NimBLE's characteristic value.
+            // The PIN/configuration payload is never copied into our queue.
+            const size_t valueLen = c->getValue().size();
+            ev.originalLen = valueLen > 0xFFFF
+                ? 0xFFFF : static_cast<uint16_t>(valueLen);
+            c->setValue("");
+        } else {
+            const auto v = c->getValue();
+            ev.originalLen = v.size() > 0xFFFF
+                ? 0xFFFF : static_cast<uint16_t>(v.size());
+            const size_t n = v.size() < MAX_WRITE_BYTES
+                ? v.size() : MAX_WRITE_BYTES;
+            if (n > 0) memcpy(ev.data, v.data(), n);
+            ev.len = static_cast<uint8_t>(n);
         }
-
-        ev.len = static_cast<uint8_t>(n);
         push(ev);
     }
 
@@ -330,6 +323,8 @@ class ChrCb : public NimBLECharacteristicCallbacks {
         Event ev{};
         ev.type = EvType::Subscribe;
         ev.chr  = idOf(c);
+        if (const char* label = profileManager_.characteristicName(c))
+            strlcpy(ev.chrLabel, label, sizeof(ev.chrLabel));
         ev.connHandle = info.getConnHandle();
         push(ev);
     }
@@ -337,62 +332,6 @@ class ChrCb : public NimBLECharacteristicCallbacks {
 
 static ServerCb serverCb_;
 static ChrCb    chrCb_;
-
-// ── Profile specific services ──────────────────────────────────────────────
-static void buildProfileServices() {
-    hrChr_ = tempChr_ = lockChr_ = lockCmdChr_ = nullptr;
-    profileSvc_ = nullptr;
-
-    switch (PROFILES[profile_].appearance) {
-    case 0x00C2: {   // Smart Watch: Heart Rate Service
-        NimBLEService* hr = server_->createService("180D");
-        profileSvc_ = hr;
-
-        hrChr_ = hr->createCharacteristic("2A37", NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ);
-        const uint8_t val[2] = { 0x06, bpm_ };   // uint8-Format, Hautkontakt erkannt
-        hrChr_->setValue(val, sizeof(val));
-        hrChr_->setCallbacks(&chrCb_);
-
-        NimBLECharacteristic* loc = hr->createCharacteristic("2A38", NIMBLE_PROPERTY::READ);
-        const uint8_t wrist = 2;
-        loc->setValue(&wrist, 1);
-        loc->setCallbacks(&chrCb_);
-        break;
-    }
-    case 0x0543: {   // Temp Sensor: Environmental Sensing
-        NimBLEService* env = server_->createService("181A");
-        profileSvc_ = env;
-
-        tempChr_ = env->createCharacteristic("2A6E", NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-        const uint8_t val[2] = { uint8_t(temp_ & 0xFF), uint8_t(temp_ >> 8) };
-        tempChr_->setValue(val, sizeof(val));
-        tempChr_->setCallbacks(&chrCb_);
-        break;
-    }
-    case 0x0708: {   // Smart Lock: kein gängiger Standard-Service, daher eigene UUIDs
-        NimBLEService* lock = server_->createService(stealth_ ? "9b2f6a10-3c4d-4e8a-b1f7-52d0c8a4e601"
-                                : "47485354-0100-4000-8000-000000000001");
-
-        profileSvc_ = lock;
-
-        lockChr_ = lock->createCharacteristic(stealth_ ? "9b2f6a11-3c4d-4e8a-b1f7-52d0c8a4e601"
-                                : "47485354-0101-4000-8000-000000000001",
-                                              NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-        const uint8_t locked = 1;
-        lockChr_->setValue(&locked, 1);
-        lockChr_->setCallbacks(&chrCb_);
-
-        // Köder: Unlock-Versuche loggen, nichts ausführen
-        lockCmdChr_ = lock->createCharacteristic(stealth_ ? "9b2f6a12-3c4d-4e8a-b1f7-52d0c8a4e601"
-                                : "47485354-0102-4000-8000-000000000001",
-                                                 NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
-        lockCmdChr_->setCallbacks(&chrCb_);
-        break;
-    }
-    default:         // Headphones: der Battery Service reicht
-        break;
-    }
-}
 
 // ── Server setup (once) ────────────────────────────────────────────────────
 static void buildServerOnce() {
@@ -443,13 +382,13 @@ static void buildServerOnce() {
 
 // Swap the profile service if needed and set all profile values
 static bool applyProfile() {
-    const Profile& p = PROFILES[profile_];
-
-    if (builtProfile_ != profile_) {
-        if (profileSvc_) server_->removeService(profileSvc_, true);
-        buildProfileServices();
-        builtProfile_ = profile_;
+    // Rebuild the selected profile service only while advertising is stopped.
+    if (!profileManager_.begin(server_, &chrCb_)) {
+        logForce(LOG_HONEYPOT, "[HP] profile manager initialization FAILED");
+        return false;
     }
+
+    const Profile& p = PROFILES[static_cast<uint8_t>(profileManager_.activeType())];
 
     battery_ = p.battery;
     batteryChr_->setValue(&battery_, 1);
@@ -475,25 +414,12 @@ static bool applyProfile() {
     return true;
 }
 
-// Let the sensor values drift a little, called from update()
+// Update the active profile and common battery characteristic.
 static void updateProfileValues() {
-    static uint32_t last = 0, lastBat = 0;
-    if (millis() - last < 1000) return;
-    last = millis();
+    profileManager_.update(millis());
 
-    if (hrChr_) {
-        bpm_ = constrain(bpm_ + int(esp_random() % 5) - 2, 62, 95);
-        const uint8_t val[2] = { 0x06, bpm_ };
-        hrChr_->setValue(val, sizeof(val));
-        hrChr_->notify();
-    }
-    if (tempChr_) {
-        temp_ = constrain(temp_ + int(esp_random() % 11) - 5, 1950, 2350);
-        const uint8_t val[2] = { uint8_t(temp_ & 0xFF), uint8_t(temp_ >> 8) };
-        tempChr_->setValue(val, sizeof(val));
-        tempChr_->notify();
-    }
-    if (millis() - lastBat > 180000 && battery_ > 5) {   // alle 3 min 1 % weniger
+    static uint32_t lastBat = 0;
+    if (millis() - lastBat > 180000 && battery_ > 5) {
         lastBat = millis();
         battery_--;
         batteryChr_->setValue(&battery_, 1);
@@ -526,7 +452,7 @@ static bool startAdvertising() {
             mac = (mac & 0xFFFFFFFFFFFFULL) | 0xC00000000000ULL;   // random static
             honeypot.setAddress(NimBLEAddress(mac, BLE_ADDR_RANDOM));
         }
-        honeypot.setAppearance(PROFILES[profile_].appearance);
+        honeypot.setAppearance(PROFILES[static_cast<uint8_t>(profileManager_.activeType())].appearance);
         honeypot.setLegacyAdvertising(true);
         honeypot.setConnectable(true);
         honeypot.setScannable(true);
@@ -771,22 +697,27 @@ static void handle(const Event& ev) {
     if (++visitEvents_ > MAX_EVENTS_PER_VISIT) return;
 
     if (ev.type == EvType::Read) {
-        logLine(String("READ ") + chrName(ev.chr));
+        logLine(String("READ ") + chrName(ev));
     } else if (ev.type == EvType::Write) {
-        // The written bytes are untrusted data: log printable characters only.
-        logLine(String("WRITE ") + chrName(ev.chr) +
-                " len=" + String(ev.originalLen) +
-                " stored=" + String(ev.len) +
-                " \"" + printable(ev.data, ev.len) + "\"");
-        String hex;
-        for (uint8_t i = 0; i < ev.len; i++) {
-            char b[4];
-            snprintf(b, sizeof(b), "%02X ", ev.data[i]);
-            hex += b;
+        if (ev.redacted) {
+            logLine(String("WRITE ") + chrName(ev) +
+                    " len=" + String(ev.originalLen) + " [REDACTED]");
+        } else {
+            // The written bytes are untrusted data: log printable characters only.
+            logLine(String("WRITE ") + chrName(ev) +
+                    " len=" + String(ev.originalLen) +
+                    " stored=" + String(ev.len) +
+                    " \"" + printable(ev.data, ev.len) + "\"");
+            String hex;
+            for (uint8_t i = 0; i < ev.len; i++) {
+                char b[4];
+                snprintf(b, sizeof(b), "%02X ", ev.data[i]);
+                hex += b;
+            }
+            logLine("HEX " + hex);
         }
-        logLine("HEX " + hex);
     } else if (ev.type == EvType::Subscribe) {
-        logLine(String("SUBSCRIBE ") + chrName(ev.chr));
+        logLine(String("SUBSCRIBE ") + chrName(ev));
         if (ev.chr == ChrId::Notify && notifyChr_) {   // greet the subscriber once
             notifyChr_->setValue(NOTIFY_TEXT);
             notifyChr_->notify();
@@ -807,7 +738,7 @@ bool begin() {
 
     NimBLEDevice::getScan()->stop();         // the scanner must not run now
     buildServerOnce();
-    if (!server_ || !queue_) return false;
+    if (!server_ || !queue_ || !built_) return false;
 
     oldName_ = ble_svc_gap_device_name();
     if (!applyProfile()) {
@@ -836,7 +767,7 @@ bool begin() {
         return false;
     }
     running_.store(true);
-    logLine(String("===== HONEYPOT START (") + PROFILES[profile_].name + ") =====");
+    logLine(String("===== HONEYPOT START (") + profileManager_.activeName() + ") =====");
 
     return true;
 }
@@ -906,15 +837,15 @@ void update() {
 bool isRunning() { return running_.load(); }
 
 const char* currentProfile() {
-    return PROFILES[profile_].name;
+    return profileManager_.activeName();
 }
 
 const char* nextProfile() {
     if (!running_.load()) {
-        profile_ = (profile_ + 1) % PROFILE_COUNT;
-        advertisingConfigured_ = false;      // beim nächsten Start neu aufbauen
+        profileManager_.next();
+        advertisingConfigured_ = false; // Advertising beim nächsten Start neu aufbauen
     }
-    return PROFILES[profile_].name;
+    return profileManager_.activeName();
 }
 
 Stats getStats() {
